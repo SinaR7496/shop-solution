@@ -15,6 +15,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
+    "identity:grant": "node --env-file-if-exists=.env --conditions=react-server --import tsx scripts/identity-grant.ts",
+    "identity:reset": "node --env-file-if-exists=.env --conditions=react-server --import tsx scripts/identity-reset.ts",
     "postinstall": "prisma generate",
     "contract:export": "node --conditions=react-server --import tsx scripts/export-search-contract.ts",
     "contract:check": "node --conditions=react-server --import tsx scripts/export-search-contract.ts --check",

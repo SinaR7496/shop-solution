@@ -25,3 +25,9 @@ export {
   type SubmitOutcome,
 } from "./utils/submit-credentials";
 export { withReturnPath } from "./utils/with-return-path";
+export type {
+  ListUsersResult,
+  RoleChangeResult,
+  RoleSummary,
+  UserListItem,
+} from "./types/role-admin";
