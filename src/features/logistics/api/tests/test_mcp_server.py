@@ -91,7 +91,7 @@ def test_server_offers_five_tools_with_enums_in_the_schema_and_model_oriented_de
         return (await session.list_tools()).tools
 
     tools = {t.name: t for t in run(live_api, work)}
-    assert set(tools) == {"create_shipment", "get_shipment", "list_shipments", "apply_status_update", "get_shipment_events"}
+    assert set(tools) == {"create_shipment", "get_shipment", "list_shipments", "apply_status_update", "get_shipment_events", "list_shipping_methods"}
     for tool in tools.values():
         assert len(tool.description) > 150, tool.name
         assert "e.g." in tool.description or "Example" in tool.description, tool.name

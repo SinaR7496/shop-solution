@@ -1,0 +1,143 @@
+:root {
+  /* ── Typography Scale & Core ──────────────────────────────── */
+  --font-family:
+    "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    sans-serif;
+  --font-size-xs: 12px;
+  --font-size-sm: 14px;
+  --font-size-base: 16px;
+  --font-size-lg: 18px;
+  --font-size-xl: 20px;
+  --font-size-2xl: 24px;
+  --font-size-3xl: 30px;
+  --font-size-4xl: 36px;
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --line-height-tight: 1.25;
+  --line-height-snug: 1.375;
+  --line-height-normal: 1.5;
+  --line-height-relaxed: 1.625;
+
+  --letter-spacing-tight: -0.01em;
+  --letter-spacing-normal: 0em;
+  --letter-spacing-wide: 0.02em;
+
+  /* ── Colour — Brand (DIT & Course Aligned) ─────────────────── */
+  --color-primary: #003366;
+  --color-primary-hover: #002244;
+  --color-primary-light: #005a9c;
+  --color-primary-dark: #002244;
+  --color-accent: #005a9c;
+  --color-primary-subtle: #ebf2fb;
+  --color-primary-fg: #ffffff;
+
+  /* ── Colour — Neutrals (grey scale) ──────────────────────── */
+  --color-neutral-0: #ffffff;
+  --color-neutral-50: #f8f9fa;
+  --color-neutral-100: #f1f3f5;
+  --color-neutral-200: #e9ecef;
+  --color-neutral-300: #dee2e6;
+  --color-neutral-400: #ced4da;
+  --color-neutral-500: #adb5bd;
+  --color-neutral-600: #6c757d;
+  --color-neutral-700: #495057;
+  --color-neutral-800: #343a40;
+  --color-neutral-900: #212529;
+
+  /* ── Colour — Semantic ───────────────────────────────────────*/
+  --color-error: #c62828;
+  --color-error-subtle: #fdecea;
+  --color-error-fg: #ffffff;
+
+  --color-success: #2e7d32;
+  --color-success-subtle: #edf7ee;
+  --color-success-fg: #ffffff;
+
+  --color-warning: #e65100;
+  --color-warning-subtle: #fff3e0;
+  --color-warning-fg: #ffffff;
+
+  --color-info: #0277bd;
+  --color-info-subtle: #e1f5fe;
+  --color-info-fg: #ffffff;
+
+  /* ── Colour — Calm Blue storefront theme ─────────────────────
+     Customer-facing chrome and homepage (header, announcement bar, hero,
+     promotional cards, category circles, footer). Text pairings meet WCAG AA:
+     --calm-accent is for icons and decoration (3:1+); use --calm-accent-text
+     for accent-coloured text. */
+  --calm-bg: #f3f7fc; /* main background */
+  --calm-bg-alt: #e3effa; /* secondary background: bars, panels, circles */
+  --calm-soft: #c5dbee; /* soft accents: hover fills, panel borders */
+  --calm-border: #d6e4f1; /* hairlines between areas */
+  --calm-accent: #537fa8; /* interactive accent: icons, underlines */
+  --calm-accent-text: #3f6b95; /* accent text (5.6:1 on white) */
+  --calm-navy: #193b60; /* primary navy: headings, buttons */
+  --calm-navy-hover: #112c4a;
+  --calm-navy-press: #0b2139;
+  --calm-text: #3d5875; /* muted-blue body text (4.9:1+ on all blue surfaces) */
+  --calm-text-strong: #284462; /* muted text on mid-tone artwork walls (4.6:1+ on #99b3cc) */
+  --calm-muted: #6b8199; /* quiet text: placeholders, not-yet-available entries */
+  --calm-surface: #ffffff; /* cards */
+  --calm-shadow-rgb: 25, 59, 96; /* navy, for rgba() shadows */
+
+  /* ── Colour — Surfaces & Text ────────────────────────────────*/
+  --color-canvas: #ffffff;
+  --color-background: var(--calm-bg);
+  --color-surface: var(--color-neutral-0);
+  --color-surface-raised: var(--color-neutral-100);
+  --color-frame: var(--color-neutral-300);
+  --color-border: var(--color-neutral-300);
+  --color-border-focus: var(--color-primary);
+  --color-border-error: var(--color-error);
+
+  --color-text: var(--color-neutral-900);
+  --color-text-main: var(--color-neutral-900);
+  --color-text-secondary: var(--color-neutral-600);
+  --color-text-muted: var(--color-neutral-600);
+  --color-text-disabled: var(--color-neutral-400);
+  --color-text-placeholder: var(--color-neutral-500);
+  --color-text-link: var(--color-primary);
+
+  /* ── Spacing Scale (4px base) ──────────────────────────────── */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 32px;
+  --space-6: 48px;
+  --space-7: 64px;
+  --space-8: 96px;
+  --space-9: 128px;
+
+  /* ── Border Radius ───────────────────────────────────────────*/
+  --radius-sm: 4px;
+  --radius: 6px; /* default */
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  /* ── Shadows ─────────────────────────────────────────────────*/
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow: 0 1px 4px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.12);
+
+  /* ── Transitions & Z-Index ───────────────────────────────────*/
+  --transition-fast: 150ms ease;
+  --transition-base: 250ms ease;
+  --transition-slow: 400ms ease;
+
+  --z-base: 0;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-overlay: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+}

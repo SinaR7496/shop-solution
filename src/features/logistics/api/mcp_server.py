@@ -3,9 +3,15 @@
 There is no business logic here. All rules live in the API (shipment_rules.py).
 Run with the MCP Inspector:  mcp dev mcp_server.py
 The API address comes from LOGISTICS_API_BASE_URL (default http://localhost:8000).
+
+Read-only mode (session 7 safeguard): start with --read-only, or set LOGISTICS_MCP_READ_ONLY=1.
+The two writing tools (create_shipment, apply_status_update) are then not registered at all, so an
+agent cannot change data, whatever text it reads. Every tool also carries the MCP readOnlyHint
+annotation, so a host can ask for confirmation before a writing call.
 """
 
 import os
+import sys
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -25,7 +31,32 @@ ShipmentStatus = Literal[
 # Same pattern as the contract. Also keeps one tool = one fixed request: an id like "S-2001/events" is rejected.
 ShipmentId = Annotated[str, Field(pattern=r"^S-[0-9]{4,}$", description='Shipment id, e.g. "S-2001"')]
 
+try:
+    from mcp.types import ToolAnnotations
+except ImportError:  # very old SDKs: no annotations
+    ToolAnnotations = None
+
+READ_ONLY = "--read-only" in sys.argv[1:] or os.environ.get("LOGISTICS_MCP_READ_ONLY") == "1"
+
 mcp = FastMCP("logistics")
+
+
+def read_tool():
+    """Register a tool that only reads."""
+    if ToolAnnotations is None:
+        return mcp.tool()
+    return mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+
+
+def write_tool():
+    """Register a tool that changes data, unless the server runs read-only."""
+    def register(fn):
+        if READ_ONLY:
+            return fn  # not registered: the tool does not exist for the agent
+        if ToolAnnotations is None:
+            return mcp.tool()(fn)
+        return mcp.tool(annotations=ToolAnnotations(readOnlyHint=False))(fn)
+    return register
 
 
 def _call(method: str, path: str, **kwargs) -> str:
@@ -50,7 +81,7 @@ def openapi_contract() -> str:
     return (Path(__file__).parent / "openapi.yaml").read_text(encoding="utf-8")
 
 
-@mcp.tool()
+@write_tool()
 def create_shipment(
     order_id: str,
     customer_id: str,
@@ -61,6 +92,7 @@ def create_shipment(
     city: str,
     country: str,
     shipping_method: Literal["STANDARD", "EXPRESS"],
+    payment_reference: str | None = None,
 ) -> str:
     """Create a shipment for an order that is paid and ready to ship.
 
@@ -68,18 +100,19 @@ def create_shipment(
     ORDER_ALREADY_HAS_SHIPMENT. Do not use it to change an existing shipment.
 
     Arguments:
-    - order_id: the ORDER id, "O-" plus digits from the Storefront (e.g. "O-1001") or "M-" plus digits from the Marketplace (e.g. "M-2001"). Not a shipment id.
+    - order_id: the ORDER id: "O-" plus digits from the Storefront (e.g. "O-1001"), "M-" plus digits from the Marketplace (e.g. "M-2001") or "ORD-" plus digits from Accounting (e.g. "ORD-100001"). Not a shipment id.
     - customer_id: the customer id, any non-empty text, e.g. "C-501".
     - payment_status: must be "PAID". Only paid orders can be shipped.
     - recipient_name, street, postal_code, city: the delivery address, e.g. "Erika Mustermann", "Hauptstrasse 1", "94469", "Deggendorf".
     - country: 2 capital letters (ISO code), e.g. "DE". Not "Germany".
     - shipping_method: "STANDARD" or "EXPRESS", in capitals.
+    - payment_reference: optional. Only if the user or Accounting gave one, e.g. "PAY-1". Never invent one.
 
     Returns the new shipment as JSON: shipmentId (format "S-2001", use it for all later calls), orderId,
     customerId, carrierCode, trackingNumber, shippingMethod, status ("CREATED"), updatedAt, failedAttempts (0).
     On failure returns a text starting with "ERROR" and the reason.
     """
-    return _call("POST", "/shipments", json={
+    order = {
         "orderId": order_id,
         "customerId": customer_id,
         "paymentStatus": payment_status,
@@ -91,10 +124,13 @@ def create_shipment(
             "country": country,
         },
         "shippingMethod": shipping_method,
-    })
+    }
+    if payment_reference is not None:
+        order["paymentReference"] = payment_reference
+    return _call("POST", "/shipments", json=order)
 
 
-@mcp.tool()
+@read_tool()
 def get_shipment(shipment_id: ShipmentId) -> str:
     """Get one shipment when you know its shipment id.
 
@@ -110,7 +146,7 @@ def get_shipment(shipment_id: ShipmentId) -> str:
     return _call("GET", f"/shipments/{shipment_id}")
 
 
-@mcp.tool()
+@read_tool()
 def list_shipments(
     order_id: str | None = None,
     customer_id: str | None = None,
@@ -139,7 +175,7 @@ def list_shipments(
     return _call("GET", "/shipments", params=params)
 
 
-@mcp.tool()
+@write_tool()
 def apply_status_update(shipment_id: ShipmentId, status: ShipmentStatus, occurred_at: str) -> str:
     """Report a new status for a shipment, as the carrier would. Use this to move a shipment forward.
 
@@ -167,7 +203,7 @@ def apply_status_update(shipment_id: ShipmentId, status: ShipmentStatus, occurre
     return _call("POST", f"/shipments/{shipment_id}/status-updates", json={"status": status, "occurredAt": occurred_at})
 
 
-@mcp.tool()
+@read_tool()
 def get_shipment_events(shipment_id: ShipmentId) -> str:
     """Get the history of status changes of a shipment, oldest first.
 
@@ -182,5 +218,20 @@ def get_shipment_events(shipment_id: ShipmentId) -> str:
     return _call("GET", f"/shipments/{shipment_id}/events")
 
 
+@read_tool()
+def list_shipping_methods() -> str:
+    """List the shipping methods a customer can choose at checkout (added in contract 1.2.0).
+
+    Use this when someone asks which delivery options exist, what they cost or how long they take,
+    or before create_shipment when you need a valid shipping_method. It takes no arguments.
+
+    Returns JSON {"data": [methods]}. Each method has code ("STANDARD" or "EXPRESS", the value for
+    create_shipment's shipping_method), carrierCode (e.g. "DHL"), name, description,
+    estimatedDeliveryDays {"min", "max"} and price {"amountMinor", "currency"}, where amountMinor is
+    in cents, e.g. 499 means 4.99 EUR.
+    """
+    return _call("GET", "/shipping/methods")
+
+
 if __name__ == "__main__":
-    mcp.run()
+    mcp.run()  # the --read-only flag is read above; FastMCP ignores extra argv

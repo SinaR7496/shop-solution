@@ -1,15 +1,15 @@
 {
   "requiredOtherGroups": 2,
   "groups": {
-    "accounting": [],
-    "admin-identity": [],
+    "accounting": ["blanconaldo"],
+    "admin-identity": ["pietschmax", "andreaspensenstadler"],
     "analytics-reporting": [],
     "crm": [],
     "logistics": [],
-    "marketing": [],
-    "marketplace": [],
+    "marketing": ["Rhythm02-byte"],
+    "marketplace": ["Rayyanmaq1"],
     "reviews-ratings": [],
-    "search-recommendations": [],
-    "storefront": []
+    "search-recommendations": ["rohit4242", "bastinicarlo"],
+    "storefront": ["majinmeow"]
   }
 }

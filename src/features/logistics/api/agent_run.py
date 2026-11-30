@@ -76,6 +76,7 @@ async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--prompt", help="run only this prompt")
     parser.add_argument("--out", help="write the transcript to this file")
+    parser.add_argument("--read-only", action="store_true", help="start the MCP server without writing tools (session 7 safeguard)")
     args = parser.parse_args()
 
     api_key = os.environ.get("LLM_API_KEY") or os.environ.get("CHAT_AI_API_KEY")
@@ -92,7 +93,7 @@ async def main() -> None:
             out.write(line + "\n")
             out.flush()
 
-    params = StdioServerParameters(command=sys.executable, args=[str(SERVER)], env=dict(os.environ))
+    params = StdioServerParameters(command=sys.executable, args=[str(SERVER)] + (["--read-only"] if args.read_only else []), env=dict(os.environ))
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

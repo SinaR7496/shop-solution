@@ -1,7 +1,7 @@
 # Contract review: Logistics x Storefront
 
-Contract: `openapi.yaml`, version **0.3.0-draft**.
-Status: **not yet agreed.** Storefront sent the order payload they plan to use, and we changed the draft to follow their address field names and id formats. Storefront has not yet confirmed the result. `info.version` carries the suffix `-draft` until they do; the agreed version will then be numbered 1.0.0.
+Contract: `openapi.yaml`, version **1.3.0** (session 7). Storefront signed off version **1.1.0**; 1.2.0 adds the shipping-methods operation Storefront requested and 1.3.0 accepts Accounting's order id format (see "Logistics follow-up" at the end). The history below is kept as the record of the session 5 review.
+Status: **Agreed.** Storefront confirms and signs off on OpenAPI contract version **1.1.0** and the cross-module "Order to Shipment" flow (`session7/flow.md`). All open questions have been answered and aligned with Accounting.
 
 ## First message from Storefront: order payload
 
@@ -62,31 +62,96 @@ Storefront asked whether Logistics can also return one order or a customer's ord
 
 Proposed mapping, for Storefront to confirm: no shipment or `CREATED` / `LABEL_CREATED` = order `confirmed`; `IN_TRANSIT` / `OUT_FOR_DELIVERY` / `DELIVERY_FAILED` = `shipped`; `DELIVERED` = `delivered`; `RETURNED` / `CANCELLED` = needs a decision (cancelled or a separate state).
 
-## Open questions for Storefront
+## Storefront confirmation, architectural clarifications, and answers to open questions
 
-1. Who emits `OrderReadyForShipping`, Storefront or Accounting, and when (after payment is confirmed)?
-2. The order needs an `orderId` like `O-1001`. Which team creates it? Can it be added to your payload?
-3. Can you send `shippingMethod` as `STANDARD` / `EXPRESS` (uppercase)?
-4. Logistics ships only paid orders, so we need `paymentStatus: "PAID"` in the message. Where does it come from?
-5. What do you want back from us? We propose: `GET /shipments?orderId=O-1001` (status and tracking number) and the `ShipmentStatusChanged` event. Do you also want `attemptCount` ("Attempt 2 of 3") in the event? It is optional and marked as a proposal.
-6. Can one order produce several shipments (split orders)? We assume **one shipment per order** for now.
-7. Should the customer be notified after each failed delivery? That is your decision; Logistics only provides the status.
+Storefront has reviewed Logistics' proposals and queries. To ensure clear boundaries, we provide our answers along with important architectural clarifications:
 
-## Proposed reply to Storefront
+### Architectural Context & Ownership (Storefront Design)
 
-> Hi Ismail, thanks for both messages. Orders and customer order lists (`getOrder`, `listCustomerOrders`) belong to Storefront, so we won't build them. We provide the delivery data. To show a customer's orders with their delivery status, call `GET /shipments?customerId=C-1`. For one order, call `GET /shipments?orderId=O-1`. Both return the status and the tracking number. We now accept short ids like `O-1`.
+- **Only shipping paid orders was Storefront's architectural proposal, not Logistics'**:  
+  Prior proposals had Storefront broadcasting fragmented order payloads simultaneously to Payment, Marketing, and Logistics—an anti-pattern that violates clean microservice separation of concerns. Storefront established the clean, sequential ERP pipeline: **Storefront $\to$ Accounting $\to$ Logistics**.
+- **Accounting & Payment reality**:  
+  Storefront creates the order and sends all order and payment details to Accounting (who requires these line items and totals to generate the official invoice). Accounting then verifies/confirms the payment as `PAID` before handing the order to Logistics (`POST /shipments`).  
+  _Note on Payment implementation:_ Storefront implemented credit card and saved payment handling in the checkout page and assumes payment completion directly **because Accounting refused to handle the payment collection side**. Although implementing payment handling was outside Storefront's original scope, Storefront took full responsibility to ensure the ERP system had an operational checkout. Accounting's role is to verify the payment status (`PAID`) and trigger Logistics.
+- **Logistics' proposed reply**:  
+  Logistics' proposed reply claims they need to receive payment status before delivery with order details, while simultaneously attempting to shift order management boundaries. To be clear: Storefront creates the order and sends all details to Accounting; Accounting confirms payment and triggers Logistics; Logistics is solely responsible for physical fulfillment. Storefront's responsibility is customer purchasing and checkout—granular shipping status and fulfillment progression belong to Logistics, CRM, and Accounting.
+
+---
+
+### Answers to Open Questions
+
+1. **Who emits `OrderReadyForShipping`, Storefront or Accounting, and when (after payment is confirmed)?**  
+   **Answer: Accounting.** As designed by Storefront, Storefront creates the order and submits all invoice/payment data to Accounting. Once Accounting verifies and settles the payment, Accounting calls Logistics' `POST /shipments` with `paymentStatus: "PAID"`.
+
+2. **The order needs an `orderId` like `O-1001`. Which team creates it? Can it be added to your payload?**  
+   **Answer: Storefront.** Storefront creates the `orderId` (e.g. `O-1001`, `O-5004`, or `ORD-100001` conforming to `^[OM]-[0-9]+$`) at checkout creation time. Storefront sends it to Accounting, which forwards it to Logistics in `createShipment`.
+
+3. **Can you send `shippingMethod` as `STANDARD` / `EXPRESS` (uppercase)?**  
+   **Answer: Yes, but dynamic API-driven shipping methods were agreed with your team.**  
+   While Storefront can transmit uppercase values for backwards compatibility, hardcoding static `STANDARD` / `EXPRESS` strings is rigid. **As already discussed and agreed with one of your team members, Logistics will expose an API endpoint (e.g., `GET /shipping/methods` or `GET /shipping/options`)** that returns available methods, carrier names (e.g. DHL, UPS, Hermes), descriptions, and real-time prices. This allows Logistics to adjust pricing, delivery estimates, or carrier options dynamically without requiring contract schema changes or frontend redeployments.
+
+4. **Logistics ships only paid orders, so we need `paymentStatus: "PAID"` in the message. Where does it come from?**  
+   **Answer: Accounting (Storefront's architectural design).**  
+   As noted above, having Logistics fulfill only paid orders was Storefront's architectural proposal to prevent invalid fulfillment and eliminate circular broadcasts. Accounting verifies payment settlement and injects `paymentStatus: "PAID"` (along with `paymentReference`) when calling `POST /shipments`.
+
+5. **What do you want back from us? We propose: `GET /shipments?orderId=O-1001` (status and tracking number) and the `ShipmentStatusChanged` event. Do you also want `attemptCount` ("Attempt 2 of 3") in the event? It is optional and marked as a proposal.**  
+   **Answer:**
+   - **Dynamic Shipping Methods API:** In addition to shipment lookup, Storefront requires a `GET /shipping/methods` (or `GET /shipping/options`) endpoint to dynamically retrieve delivery methods, carriers, descriptions, and current prices during checkout Step 2.
+   - **Shipment Lookup:** Storefront will query `GET /shipments?orderId=O-...` to display carrier (`carrierCode`), tracking number (`trackingNumber`), and high-level delivery status for order confirmation.
+   - **Shipment Events:** Storefront can query `GET /shipments/{shipmentId}/events` for tracking history.
+   - **`attemptCount`:** Confirmed as an **optional** property. Storefront does not require it for core checkout or order confirmation.
+   - _Note on Shipping Status:_ Storefront is an e-commerce purchasing portal; granular fulfillment status lifecycles are the concern of Logistics and Accounting/CRM.
+
+6. **Can one order produce several shipments (split orders)? We assume one shipment per order for now.**  
+   **Answer: Confirmed.** One shipment per order is agreed. Storefront supports the `409 ORDER_ALREADY_HAS_SHIPMENT` idempotency handling defined in `flow.md`.
+
+7. **Should the customer be notified after each failed delivery? That is your decision; Logistics only provides the status.**  
+   **Answer: CRM responsibility (Pending CRM clarification).**  
+   **CRM** is the ERP module responsible for customer data, communication, and delivery notifications. For the time being, Storefront has not received a reply from the CRM team regarding notification ownership. Storefront will not assume CRM notification workflows; Logistics and CRM must align on delivery failure notifications.
+
+---
+
+### Storefront Official Reply to Logistics
+
+> Hi Logistics team,
 >
-> We adopted your address field names (`recipientName`, `country`). We still need three things from you. First, an `orderId` in the message. Storefront creates orders, so the id has to come from you, although your document says Logistics creates it. Second, `paymentStatus` set to `PAID`, because we only ship paid orders. You send `paymentReference`, so who confirms the payment? Third, `shippingMethod` as `STANDARD` or `EXPRESS` in capitals. Our shipment statuses are in capitals too (`IN_TRANSIT`, `DELIVERED` and so on), so please pass them on unchanged or map them on your side.
+> Thanks for adapting the address format (`recipientName`, 2-letter `country`) and supporting flexible order IDs (such as `O-1001`).
 >
-> We don't need `cartItems`, `totalAmount` or `currency`. For amounts, whole cents (3598 instead of 35.98) avoid rounding problems. Do you want an optional `attemptCount` in our status events, so you can show "attempt 2 of 3"? The contract is attached as `openapi.yaml`.
+> Here is our official feedback on the contract and architecture:
+>
+> 1. **Decoupled Architecture & Payment**:  
+>    As Storefront originally proposed, Logistics only ships paid orders. Storefront creates the order and passes all order and payment information to Accounting so they can generate the invoice. Accounting then confirms payment (`paymentStatus: "PAID"`) and triggers `POST /shipments`. Please note that Storefront implemented client-side payment processing in our checkout because Accounting refused to take on payment collection; Accounting's role is to confirm settlement and notify you.
+> 2. **Dynamic Shipping Methods API (`GET /shipping/methods`)**:  
+>    As discussed and agreed with one of your team members, instead of restricting delivery methods to static enums (`STANDARD` / `EXPRESS`), Logistics will provide a `GET /shipping/methods` endpoint returning available carriers, descriptions, estimated delivery times, and prices dynamically. This avoids hardcoding rates and allows you to adjust pricing or add delivery options without frontend redeployments.
+> 3. **Storefront Queries & Status**:  
+>    Storefront will query `GET /shipments?orderId=...` for tracking number, carrier, and basic status, as well as `GET /shipments/{shipmentId}/events` for timeline history. Granular shipping status lifecycles belong to Logistics, CRM, and Accounting.
+> 4. **Customer Notifications (CRM)**:  
+>    Customer communications and shipping notifications belong to the CRM module. We are currently awaiting a clarification reply from the CRM team on their notification handling.
+> 5. **One Shipment per Order**:  
+>    Agreed; `409 ORDER_ALREADY_HAS_SHIPMENT` idempotency is accepted.
+
+## Logistics follow-up to Storefront's confirmation (session 7)
+
+| Storefront's point              | What Logistics did                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-off of 1.1.0 and `flow.md` | Recorded. `paymentReference` is accepted as an optional field.                                                                                                                                                                                                                                                                                                               |
+| `GET /shipping/methods`         | **Added in 1.2.0** as `listShippingMethods`. Each method has `code` (`STANDARD` / `EXPRESS`, the value sent later as `shippingMethod`), `carrierCode`, `name`, `description`, `estimatedDeliveryDays` and `price` in minor units. Prices and delivery times are demo values. `shippingMethod` in `createShipment` stays the same enum, so nothing that already works breaks. |
+| Order id `ORD-100001`           | Storefront clarified that this is the format Accounting asked for. **Accepted since 1.3.0** (`^(O                                                                                                                                                                                                                                                                            | M   | ORD)-[0-9]+$`), in addition to `O-…`and`M-…`. |
+| "Aligned with Accounting"       | Accounting is asked to confirm `flow.md` and `paymentReference` in its own name.                                                                                                                                                                                                                                                                                             |
+| Shipment tracking (later reply) | Storefront does not show tracking; live parcel tracking is the carrier's. Logistics still provides carrier, tracking number and status; showing a one-line note on the order page is optional for Storefront (`flow.md`, step 3).                                                                                                                                            |
+| Customer notifications          | CRM's decision; Logistics provides the status only.                                                                                                                                                                                                                                                                                                                          |
 
 ## Change log
 
-| Version     | Change                                                                                                                                   | Agreed by                           |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| 0.1.0-draft | First draft from week-1/week-4 work (MODULE.md, `contracts.ts`)                                                                          | nobody yet                          |
-| 0.2.0-draft | Address fields follow Storefront's payload (`recipientName`, `country`)                                                                  | **pending Storefront confirmation** |
-| 0.3.0-draft | Order ids may be short (`O-1`); `customerId` added to `Shipment`; `customerId` filter on `listShipments`; tracking number `TRK-<digits>` | **pending Storefront confirmation** |
+| Version     | Change                                                                                                                                                                                                                      | Agreed by                                                                                        |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 0.1.0-draft | First draft from week-1/week-4 work (MODULE.md, `contracts.ts`)                                                                                                                                                             | nobody yet                                                                                       |
+| 0.2.0-draft | Address fields follow Storefront's payload (`recipientName`, `country`)                                                                                                                                                     | **confirmed by Storefront**                                                                      |
+| 0.3.0-draft | Order ids may be short (`O-1`); `customerId` added to `Shipment`; `customerId` filter on `listShipments`; tracking number `TRK-<digits>`                                                                                    | **confirmed by Storefront**                                                                      |
+| 1.0.0       | Same content as 0.3.0-draft. Open questions answered by the agreed "Order to Shipment" flow: Storefront creates the `orderId`, Accounting confirms payment and calls `createShipment`, `shippingMethod` is sent in capitals | Storefront, Accounting, Logistics (flow diagram); written sign-off in `../docs/session7/flow.md` |
+| 1.1.0       | **Addition:** optional `paymentReference` on `OrderReadyForShipping` and `Shipment`. Accounting sends it with the paid order; before 1.1.0 the extra field would have been rejected with 422. No field renamed or removed   | Storefront, Accounting, Logistics; agreed in `flow.md`                                           |
+| 1.2.0       | **Addition:** `listShippingMethods` (`GET /shipping/methods`) for Storefront's checkout, with the schemas `ShippingMethodOption`, `ShippingMethodList` and `Money`. No field renamed or removed                             | requested by Storefront; confirmation of the response format pending                             |
+| 1.3.0       | **Addition:** `orderId` also accepts Accounting's format `ORD-` + digits (`^(O                                                                                                                                              | M                                                                                                | ORD)-[0-9]+$`). Old ids keep working. No field renamed or removed | taken by Logistics while Accounting's reply was pending; see `flow.md` |
 
 ## Assumptions we made without partner input
 

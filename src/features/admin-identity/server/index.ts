@@ -1,2 +1,6 @@
 import "server-only";
-export { auth } from "@/server/auth";
+export {
+  checkIdentityPermission,
+  readIdentitySession,
+} from "./identity-client";
+export { checkShopPermission, readShopActor } from "./services/shop-actor";
