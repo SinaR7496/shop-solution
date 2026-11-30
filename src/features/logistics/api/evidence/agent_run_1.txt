@@ -1,0 +1,54 @@
+MODEL: openai/gpt-oss-20b   TOOLS: create_shipment, get_shipment, list_shipments, apply_status_update, get_shipment_events
+
+===== HAPPY PATH =====
+USER: Order O-3001 of customer C-900 is paid. Ship it to Max Mustermann, Musterstrasse 1, 94469 Deggendorf, Germany, with EXPRESS delivery. Create the shipment and tell me its shipment id, carrier and tracking number.
+TOOL CALL: create_shipment({"city": "Deggendorf", "country": "DE", "customer_id": "C-900", "order_id": "O-3001", "payment_status": "PAID", "postal_code": "94469", "recipient_name": "Max Mustermann", "shipping_method": "EXPRESS", "street": "Musterstrasse 1"})
+TOOL RESULT: {"shipmentId":"S-2001","orderId":"O-3001","customerId":"C-900","carrierCode":"UPS","trackingNumber":"TRK-2001","shippingMethod":"EXPRESS","status":"CREATED","updatedAt":"2026-11-09T20:54:51.844Z","failedAttempts":0}
+ANSWER: **Shipment created**
+
+- **Shipment ID:** `S-2001`  
+- **Carrier:** `UPS`  
+- **Tracking number:** `TRK-2001`
+
+===== ERROR CASE =====
+USER: What is the current status of shipment S-9999?
+TOOL CALL: get_shipment({"shipment_id": "S-9999"})
+TOOL RESULT: ERROR 404 SHIPMENT_NOT_FOUND: No shipment with id S-9999
+ANSWER: I’m sorry, but there is no shipment with the ID **S-9999** in the system. If you have a different shipment ID or need help locating a shipment, let me know!
+
+===== SEVERAL STEPS =====
+USER: For order O-3001: find its shipment (I do not know the shipment id), mark it LABEL_CREATED at 2026-11-10T09:00:00.000Z and then IN_TRANSIT at 2026-11-10T10:00:00.000Z, and show me its event history.
+TOOL CALL: list_shipments({"order_id": "O-3001"})
+TOOL RESULT: {"data":[{"shipmentId":"S-2001","orderId":"O-3001","customerId":"C-900","carrierCode":"UPS","trackingNumber":"TRK-2001","shippingMethod":"EXPRESS","status":"CREATED","updatedAt":"2026-11-09T20:54:51.844Z","failedAttempts":0}],"pagination":{"page":1,"pageSize":20,"totalItems":1,"totalPages":1}}
+TOOL CALL: apply_status_update({"occurred_at": "2026-11-10T09:00:00.000Z", "shipment_id": "S-2001", "status": "LABEL_CREATED"})
+TOOL RESULT: {"shipment":{"shipmentId":"S-2001","orderId":"O-3001","customerId":"C-900","carrierCode":"UPS","trackingNumber":"TRK-2001","shippingMethod":"EXPRESS","status":"LABEL_CREATED","updatedAt":"2026-11-10T09:00:00.000Z","failedAttempts":0},"events":[{"shipmentId":"S-2001","orderId":"O-3001","carrierCode":"UPS","trackingNumber":"TRK-2001","previousStatus":"CREATED","status":"LABEL_CREATED","updatedAt":"2026-11-10T09:00:00.000Z","attemptCount":0}]}
+TOOL CALL: apply_status_update({"occurred_at": "2026-11-10T10:00:00.000Z", "shipment_id": "S-2001", "status": "IN_TRANSIT"})
+TOOL RESULT: {"shipment":{"shipmentId":"S-2001","orderId":"O-3001","customerId":"C-900","carrierCode":"UPS","trackingNumber":"TRK-2001","shippingMethod":"EXPRESS","status":"IN_TRANSIT","updatedAt":"2026-11-10T10:00:00.000Z","failedAttempts":0},"events":[{"shipmentId":"S-2001","orderId":"O-3001","carrierCode":"UPS","trackingNumber":"TRK-2001","previousStatus":"LABEL_CREATED","status":"IN_TRANSIT","updatedAt":"2026-11-10T10:00:00.000Z","attemptCount":0}]}
+TOOL CALL: get_shipment_events({"shipment_id": "S-2001"})
+TOOL RESULT: {"data":[{"shipmentId":"S-2001","orderId":"O-3001","carrierCode":"UPS","trackingNumber":"TRK-2001","previousStatus":"CREATED","status":"LABEL_CREATED","updatedAt":"2026-11-10T09:00:00.000Z","attemptCount":0},{"shipmentId":"S-2001","orderId":"O-3001","carrierCode":"UPS","trackingNumber":"TRK-2001","previousStatus":"LABEL_CREATED","status":"IN_TRANSIT","updatedAt":"2026-11-10T10:00:00.000Z","attemptCount":0}]}
+ANSWER: **Shipment found**
+
+| Field | Value |
+|-------|-------|
+| Shipment ID | **S-2001** |
+| Order ID | O-3001 |
+| Customer ID | C-900 |
+| Carrier | UPS |
+| Tracking # | TRK-2001 |
+| Shipping Method | EXPRESS |
+| Current Status | **IN_TRANSIT** |
+| Last Updated | 2026‑11‑10T10:00:00.000Z |
+
+**Status updates applied**
+
+1. **LABEL_CREATED** – 2026‑11‑10T09:00:00.000Z  
+2. **IN_TRANSIT** – 2026‑11‑10T10:00:00.000Z  
+
+**Event history (oldest → newest)**
+
+| # | Previous Status | New Status | Updated At | Attempt Count |
+|---|-----------------|------------|------------|---------------|
+| 1 | CREATED | LABEL_CREATED | 2026‑11‑10T09:00:00.000Z | 0 |
+| 2 | LABEL_CREATED | IN_TRANSIT | 2026‑11‑10T10:00:00.000Z | 0 |
+
+All operations succeeded. Let me know if you need anything else!

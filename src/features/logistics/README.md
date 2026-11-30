@@ -2,7 +2,7 @@
 
 Scope: Shipping methods, carrier integration, shipments and tracking.
 
-Status: proposed team boundary; no business functionality implemented.
+Status: proposed team boundary. A prototype of the shipment API (FastAPI), its OpenAPI contract and an MCP server is in `api/` (Python, in-memory data, contract version 0.3.0-draft, not yet approved by Storefront). It is not yet integrated into the Next.js application; see `api/README.md` and `api/CONTRACT_REVIEW.md`.
 
 Read ../../../docs/architecture.md and ../../../docs/coding-conventions.md.
 

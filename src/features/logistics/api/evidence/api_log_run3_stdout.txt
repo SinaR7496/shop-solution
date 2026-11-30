@@ -1,0 +1,16 @@
+[logistics-api] GET /openapi.json -> 200
+INFO:     127.0.0.1:53913 - "GET /openapi.json HTTP/1.1" 200 OK
+[logistics-api] POST /shipments -> 201
+INFO:     127.0.0.1:49776 - "POST /shipments HTTP/1.1" 201 Created
+[logistics-api] GET /shipments/S-9999 -> 404
+INFO:     127.0.0.1:52357 - "GET /shipments/S-9999 HTTP/1.1" 404 Not Found
+[logistics-api] GET /shipments?page=1&pageSize=20&orderId=O-3001 -> 200
+INFO:     127.0.0.1:51479 - "GET /shipments?page=1&pageSize=20&orderId=O-3001 HTTP/1.1" 200 OK
+[logistics-api] POST /shipments/S-2001/status-updates -> 200
+INFO:     127.0.0.1:52501 - "POST /shipments/S-2001/status-updates HTTP/1.1" 200 OK
+[logistics-api] POST /shipments/S-2001/status-updates -> 200
+INFO:     127.0.0.1:56031 - "POST /shipments/S-2001/status-updates HTTP/1.1" 200 OK
+[logistics-api] GET /shipments/S-2001/events -> 200
+INFO:     127.0.0.1:54697 - "GET /shipments/S-2001/events HTTP/1.1" 200 OK
+[logistics-api] GET /shipments?page=1&pageSize=20&orderId=O-3001 -> 200
+INFO:     127.0.0.1:61984 - "GET /shipments?page=1&pageSize=20&orderId=O-3001 HTTP/1.1" 200 OK

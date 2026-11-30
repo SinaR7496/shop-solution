@@ -1,0 +1,22 @@
+[logistics-api] GET /openapi.json -> 200
+INFO:     127.0.0.1:49976 - "GET /openapi.json HTTP/1.1" 200 OK
+[logistics-api] POST /shipments -> 201
+INFO:     127.0.0.1:63471 - "POST /shipments HTTP/1.1" 201 Created
+[logistics-api] GET /shipments/S-9999 -> 404
+INFO:     127.0.0.1:49206 - "GET /shipments/S-9999 HTTP/1.1" 404 Not Found
+[logistics-api] GET /shipments?page=1&pageSize=20&orderId=O-3001 -> 200
+INFO:     127.0.0.1:63500 - "GET /shipments?page=1&pageSize=20&orderId=O-3001 HTTP/1.1" 200 OK
+[logistics-api] POST /shipments/S-2001/status-updates -> 200
+INFO:     127.0.0.1:52791 - "POST /shipments/S-2001/status-updates HTTP/1.1" 200 OK
+[logistics-api] POST /shipments/S-2001/status-updates -> 200
+INFO:     127.0.0.1:58591 - "POST /shipments/S-2001/status-updates HTTP/1.1" 200 OK
+[logistics-api] GET /shipments/S-2001/events -> 200
+INFO:     127.0.0.1:62298 - "GET /shipments/S-2001/events HTTP/1.1" 200 OK
+[logistics-api] GET /shipments?page=1&pageSize=20&orderId=O-3001 -> 200
+INFO:     127.0.0.1:61226 - "GET /shipments?page=1&pageSize=20&orderId=O-3001 HTTP/1.1" 200 OK
+[logistics-api] POST /shipments/S-2001/status-updates -> 409
+INFO:     127.0.0.1:62988 - "POST /shipments/S-2001/status-updates HTTP/1.1" 409 Conflict
+[logistics-api] POST /shipments/S-2001/status-updates -> 200
+INFO:     127.0.0.1:56428 - "POST /shipments/S-2001/status-updates HTTP/1.1" 200 OK
+[logistics-api] POST /shipments/S-2001/status-updates -> 200
+INFO:     127.0.0.1:51120 - "POST /shipments/S-2001/status-updates HTTP/1.1" 200 OK
