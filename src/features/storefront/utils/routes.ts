@@ -20,7 +20,7 @@ export const ROUTES = {
   account: "/account/profile", // CRM
   profile: "/account/profile", // CRM
   orders: "/account/orders", // Logistics
-  messages: "/account/messages", // CRM
+  messages: "/account/support", // CRM support is implemented
   invoices: "/account/invoices", // Accounting
   resetPassword: "/account/reset-password", // Admin & Identity
 

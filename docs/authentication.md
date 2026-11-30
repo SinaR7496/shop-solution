@@ -40,6 +40,11 @@ Use a verified local `User.id` from the server session as the actor's ID. For cu
 
 Customer provisioning (decided 2026-11-29): Admin & Identity creates the empty `Customer` row through `getOrCreateCustomer`; CRM owns and fills the profile, addresses and contacts. `Cart.customerId` and `Order.customerId` are required, so a user cannot shop without this row, and no other document assigned its creation. Storefront calls it on first cart use.
 
+The server-only `resolveShopCustomer(headers)` export reads an existing
+`Customer.userId` binding for CRM using the verified session. It returns
+`customerId: null` for an authenticated user without a binding. Admin & Identity
+review is required for the new export.
+
 For protected UI, send anonymous users to `/login` with a validated internal return path. Check authorization again when the action runs. For custom JSON APIs, return the standard error envelope with `401` for no session, `403` for denied permission, and `503` when the authority is unavailable. A feature contract can use `404` for an out-of-scope resource when existence must stay private. Preserve Better Auth's native response shape. For a custom cookie-authenticated write, use the framework's approved origin protection or validate trusted origins in the handler. Direct `auth.api` calls do not pass through Better Auth's HTTP-handler protection. [Origin and callback guidance](https://better-auth.com/docs/reference/security)
 
 ### Proposed access rules

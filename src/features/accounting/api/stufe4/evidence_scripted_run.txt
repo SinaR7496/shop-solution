@@ -1,0 +1,51 @@
+[11/09/26 21:21:14] INFO     HTTP Request: GET                   _client.py:1025
+                             http://localhost:8000/invoices?paym                
+                             ent_status=open "HTTP/1.1 200 OK"                  
+                    INFO     HTTP Request: POST                  _client.py:1025
+                             http://localhost:8000/invoices                     
+                             "HTTP/1.1 201 Created"                             
+                    INFO     HTTP Request: GET                   _client.py:1025
+                             http://localhost:8000/invoices/INV-                
+                             2000 "HTTP/1.1 404 Not Found"                      
+                    INFO     HTTP Request: GET                   _client.py:1025
+                             http://localhost:8000/invoices/ORD-                
+                             1002 "HTTP/1.1 422 Unprocessable                   
+                             Entity"                                            
+                    INFO     HTTP Request: GET                   _client.py:1025
+                             http://localhost:8000/invoices/INV-                
+                             1002 "HTTP/1.1 200 OK"                             
+                    INFO     HTTP Request: POST                  _client.py:1025
+                             http://localhost:8000/invoices/INV-                
+                             1002/payments "HTTP/1.1 200 OK"                    
+                    INFO     HTTP Request: POST                  _client.py:1025
+                             http://localhost:8000/invoices/INV-                
+                             1001/credit-notes "HTTP/1.1 201                    
+                             Created"                                           
+                    INFO     HTTP Request: POST                  _client.py:1025
+                             http://localhost:8000/invoices/INV-                
+                             1001/credit-notes "HTTP/1.1 409                    
+                             Conflict"                                          
+tools/list from erp_accounting_mcp_server.py: list_invoices, get_invoice, create_invoice, record_payment, create_credit_note
+resources: erp://accounting/openapi
+
+=== Happy path: which invoices are open? Invoice order ORD-2001.
+[1] list_invoices({"payment_status": "open"})
+    -> {"invoices": [{"invoice_id": "INV-1002", "order_id": "ORD-1002", "currency": "EUR", "gross_total_minor": 53431, "payment_status": "open"}, {"invoice_id": "INV-1003", "order_id": "ORD-1003", "currency": "EUR", "gross_total_minor": 4013, "payment_status": "open"}]}
+[2] create_invoice({"order_id": "ORD-2001", "items": [{"product_id": "P-100", "quantity": 3, "unit_price_net_minor": 1999, "vat_category": "standard"}, {"product_id": "P-200", "quantity": 1, "unit_price_net_minor": 1250, "vat_category": "reduced"}]})
+    -> {"invoice_id": "INV-2001", "order_id": "ORD-2001", "currency": "EUR", "net_total_minor": 7247, "vat_total_minor": 1227, "gross_total_minor": 8474, "lines": [{"product_id": "P-100", "quantity": 3, "net_minor": 5997, "vat_rate_percent": 19, "vat_minor": 1139, "gross_minor": 7136}, {"product_id": "P-20 ...
+
+=== Error case: status of invoice INV-2000 (does not exist), and an order ID used as invoice ID.
+[3] get_invoice({"invoice_id": "INV-2000"})
+    -> ERROR 404: invoice INV-2000 not found
+[4] get_invoice({"invoice_id": "ORD-1002"})
+    -> ERROR 422: invoice_id must start with 'INV-', got 'ORD-1002' (this looks like an order ID; the invoice ID is 'INV-' + order number)
+
+=== Several steps: pay invoice INV-1002 in full, then credit one returned P-100 of INV-1001.
+[5] get_invoice({"invoice_id": "INV-1002"})
+    -> {"invoice_id": "INV-1002", "order_id": "ORD-1002", "currency": "EUR", "net_total_minor": 44900, "vat_total_minor": 8531, "gross_total_minor": 53431, "lines": [{"product_id": "P-300", "quantity": 1, "net_minor": 44900, "vat_rate_percent": 19, "vat_minor": 8531, "gross_minor": 53431}], "payment_status ...
+[6] record_payment({"invoice_id": "INV-1002", "payment_id": "PAY-5001", "amount_minor": 53431})
+    -> {"invoice_id": "INV-1002", "order_id": "ORD-1002", "currency": "EUR", "net_total_minor": 44900, "vat_total_minor": 8531, "gross_total_minor": 53431, "lines": [{"product_id": "P-300", "quantity": 1, "net_minor": 44900, "vat_rate_percent": 19, "vat_minor": 8531, "gross_minor": 53431}], "payment_status ...
+[7] create_credit_note({"invoice_id": "INV-1001", "return_id": "RET-9001", "order_id": "ORD-1001", "items": [{"product_id": "P-100", "quantity_returned": 1}]})
+    -> {"credit_note_id": "CN-1001-1", "invoice_id": "INV-1001", "order_id": "ORD-1001", "return_id": "RET-9001", "currency": "EUR", "net_total_minor": 1999, "vat_total_minor": 380, "gross_total_minor": 2379, "lines": [{"product_id": "P-100", "quantity": 1, "net_minor": 1999, "vat_rate_percent": 19, "vat_m ...
+[8] create_credit_note({"invoice_id": "INV-1001", "return_id": "RET-9002", "order_id": "ORD-1001", "items": [{"product_id": "P-100", "quantity_returned": 2}]})
+    -> ERROR 409: product P-100: 3 units would be credited in total, but only 2 were invoiced on INV-1001

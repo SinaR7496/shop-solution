@@ -273,7 +273,7 @@ function AccountDropdown() {
   const menuLinks = [
     { href: ROUTES.account, label: "My account", icon: ICONS.account },
     { href: ROUTES.orders, label: "Orders", icon: ICONS.orders },
-    { href: ROUTES.messages, label: "Message", icon: ICONS.message },
+    { href: ROUTES.messages, label: "Support", icon: ICONS.message },
     { href: ROUTES.profile, label: "Profile", icon: ICONS.profile },
   ];
 

@@ -1,0 +1,51 @@
+/* Design tokens for the ERP frontend.
+   STAND-IN: built from the session 6 lecture excerpt (slide 16) and extended by the
+   Accounting team. Replace with the shared tokens.css once the frontend group publishes it.
+   Every text colour has a contrast of at least 4.5:1 on the background it is used on. */
+:root {
+  /* From the lecture */
+  --color-primary: #1f5fad;
+  --color-error: #c62828;
+  --font-family: Calibri, "Segoe UI", Arial, sans-serif;
+  --space-2: 8px;
+  --space-3: 16px;
+  --radius: 6px;
+
+  /* Colours: text and surfaces */
+  --color-text: #1a1a1a;
+  --color-text-muted: #5f6368;
+  --color-bg: #ffffff;
+  --color-surface: #f5f7fa; /* page sections, table header */
+  --color-border: #8a94a6; /* inputs, tables */
+  --color-primary-hover: #174a87;
+  --color-on-primary: #ffffff; /* text on primary buttons */
+  --color-focus: #1f5fad; /* focus outline */
+
+  /* Colours: messages and status badges (text colour + background) */
+  --color-error-bg: #fdecea;
+  --color-success: #1e6b24;
+  --color-success-bg: #e8f5e9;
+  --color-warning: #8a4b00;
+  --color-warning-bg: #fff4e5;
+  --color-info: #1f5fad;
+  --color-info-bg: #e8f0fa;
+  --color-neutral: #3c4043;
+  --color-neutral-bg: #eef0f2;
+
+  /* Typography */
+  --font-size-small: 14px;
+  --font-size-base: 16px;
+  --font-size-h2: 20px;
+  --font-size-h1: 24px;
+  --font-weight-bold: 700;
+  --line-height: 1.5;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-4: 24px;
+  --space-5: 32px;
+
+  /* Layout */
+  --content-max-width: 1100px;
+  --focus-outline: 3px solid var(--color-focus);
+}

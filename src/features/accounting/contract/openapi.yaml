@@ -1,0 +1,354 @@
+openapi: 3.1.0
+info:
+  title: Accounting in the shared app
+  version: 1.0.0
+  summary: Paid order in, invoice out. Routes under /api/v1/accounting.
+  description: |
+    Storefront owns checkout, orders and payments; Accounting owns invoices. Storefront
+    creates no invoice: once a `Payment` is `CONFIRMED` it hands the paid order (order and
+    payment) to Accounting, which checks them, creates the invoice with German VAT and
+    books the payment in one step.
+
+    Inside the shared app, Storefront hands over with `receivePaidOrder(paidOrder)` from
+    `@/features/accounting/server` with the same body; it returns
+    `{ ok: true, data }` or `{ ok: false, status, code, message, fieldErrors? }`.
+    The HTTP routes below need a signed-in account with Admin & Identity's
+    `invoices:read` (GET) or `invoices:write` (POST); the `accountant` role has both.
+
+    Conventions: field names follow the shared Prisma schema; money is int cents with
+    VAT included; only `EUR`. The invoice is the binding tax document: VAT per line
+    after the line's discount, gross x rate / (100 + rate), rounded half up; totals
+    are the sum of the lines. Shipping is invoiced as its own line at 19 %.
+
+    The invoices are computed and stored by the Accounting service
+    (`src/features/accounting/api/stufe4/openapi.yaml`, 0.5.0), which this app calls
+    with a service token.
+
+    Changelog: 1.0.0 (week 8) first version. Operation `receivePaidOrder` (named
+    after Storefront's review on #47: Storefront hands over, Accounting creates).
+servers:
+  - url: http://localhost:3000
+    description: The shared Next.js app, local
+security:
+  - shopSession: []
+tags:
+  - name: invoices
+paths:
+  /api/v1/accounting/invoices:
+    post:
+      tags: [invoices]
+      operationId: receivePaidOrder
+      summary: Hand a paid order to Accounting, which creates the paid invoice (story steps f, k)
+      description: |
+        Everything is checked first; on any error nothing is created. A second call for
+        the same order, or with a payment already booked, answers 409: after a retry,
+        treat it as done and read the invoice.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaidOrder"
+            example:
+              orderId: cm4x0k2a90000abcd1234efgh
+              customerId: cm4x0k2a90002abcd1234cust
+              currency: EUR
+              lines:
+                - orderLineId: cm4x0k2a90003abcd1234lin1
+                  productName: Merino jumper
+                  variantLabel: M
+                  quantity: 1
+                  unitPriceMinor: 5990
+                  taxRateBasisPoints: 1900
+                  taxMinor: 861
+                  discountMinor: 599
+                  promotionId: PROMO-M1-10
+                - orderLineId: cm4x0k2a90004abcd1234lin2
+                  productName: Paperback cookbook
+                  quantity: 1
+                  unitPriceMinor: 1999
+                  taxRateBasisPoints: 700
+                  taxMinor: 131
+                  sellerId: SEL-1
+                  commissionBasisPoints: 1200
+              shippingMinor: 499
+              shippingMethod: STANDARD
+              totals:
+                taxTotalMinor: 1072
+                grandTotalMinor: 7889
+              payment:
+                paymentId: cm4x0k2a90001abcd1234wxyz
+                status: CONFIRMED
+                amountMinor: 7889
+                provider: card-test
+                providerReference: ch_test_1
+                confirmedAt: "2026-11-30T10:15:00Z"
+      responses:
+        "201":
+          description: Invoice created with payment status `paid`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/Invoice" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [invoices]
+      operationId: listInvoices
+      summary: List invoices; filter by order, customer or payment status (step o, CRM)
+      parameters:
+        - name: orderId
+          in: query
+          schema: { type: string, pattern: "^(ORD-.+|[a-z][a-z0-9]{23,31})$" }
+          description: The order's invoice; an empty list means the order has none.
+        - name: customerId
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: paymentStatus
+          in: query
+          schema: { $ref: "#/components/schemas/PaymentStatus" }
+      responses:
+        "200":
+          description: Invoice summaries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/InvoiceSummary" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/accounting/invoices/{invoiceId}:
+    get:
+      tags: [invoices]
+      operationId: getInvoice
+      summary: One invoice with lines, payments and seller payouts
+      parameters:
+        - name: invoiceId
+          in: path
+          required: true
+          schema: { type: string, pattern: "^INV-.+$" }
+          example: INV-cm4x0k2a90000abcd1234efgh
+      responses:
+        "200":
+          description: The invoice.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/Invoice" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    shopSession:
+      type: apiKey
+      in: cookie
+      name: better-auth.session_token
+      description: The shared Better Auth session of an account with `invoices:read` / `invoices:write`.
+  responses:
+    Error:
+      description: |
+        The shared error envelope. Codes: `VALIDATION_ERROR` (422, nothing created),
+        `CONFLICT` (409), `NOT_FOUND` (404), `UNAUTHENTICATED` (401), `FORBIDDEN` (403),
+        `IDENTITY_UNAVAILABLE` or `ACCOUNTING_UNAVAILABLE` (503),
+        `ACCOUNTING_BAD_RESPONSE` (502).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  fieldErrors:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items: { type: string }
+  schemas:
+    PaymentStatus:
+      type: string
+      enum: [open, paid, refunded]
+    ShipmentStatus:
+      type: string
+      enum: [not_required, awaiting_payment, pending, created, rejected]
+    PaidOrderLine:
+      type: object
+      additionalProperties: false
+      required:
+        [orderLineId, productName, quantity, unitPriceMinor, taxRateBasisPoints]
+      properties:
+        orderLineId:
+          { type: string, maxLength: 64, description: "`OrderLine.id`." }
+        productName: { type: string, maxLength: 150 }
+        variantLabel: { type: string, maxLength: 45 }
+        quantity: { type: integer, minimum: 1, maximum: 999 }
+        unitPriceMinor:
+          { type: integer, minimum: 0, description: One unit, VAT included. }
+        taxRateBasisPoints: { type: integer, enum: [1900, 700] }
+        taxMinor:
+          type: integer
+          minimum: 0
+          description: "`OrderLine.taxMinor`. Optional; must equal Accounting's VAT for the line."
+        discountMinor:
+          type: integer
+          minimum: 0
+          default: 0
+          description: Sum of `OrderDiscountAllocation.amountMinor` for the line, as stored. At most the line amount.
+        promotionId:
+          type: string
+          pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+          description: Only with a discount above 0.
+        sellerId: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" }
+        commissionBasisPoints:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: The seller's rate at purchase (1200 = 12 %). Needs `sellerId`.
+    PaidOrder:
+      type: object
+      additionalProperties: false
+      required:
+        [orderId, customerId, currency, lines, shippingMinor, totals, payment]
+      properties:
+        orderId:
+          type: string
+          pattern: "^(ORD-.+|[a-z][a-z0-9]{23,31})$"
+          description: "`Order.id`."
+        customerId:
+          { type: string, maxLength: 64, description: "`Order.customerId`." }
+        currency: { type: string, enum: [EUR] }
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: "#/components/schemas/PaidOrderLine" }
+        shippingMinor:
+          {
+            type: integer,
+            minimum: 0,
+            description: "`Order.shippingMinor`, VAT included; 0 = free.",
+          }
+        shippingMethod: { type: string, enum: [STANDARD, EXPRESS] }
+        shippingAddress:
+          type: object
+          additionalProperties: false
+          description: Optional. Accounting then asks Logistics for the shipment.
+          required: [recipientName, street, postalCode, city, country]
+          properties:
+            recipientName: { type: string, maxLength: 100 }
+            street: { type: string, maxLength: 100 }
+            postalCode: { type: string, maxLength: 100 }
+            city: { type: string, maxLength: 100 }
+            country: { type: string, pattern: "^[A-Z]{2}$" }
+        totals:
+          type: object
+          additionalProperties: false
+          required: [taxTotalMinor, grandTotalMinor]
+          description: Must equal the invoice's VAT and total.
+          properties:
+            taxTotalMinor: { type: integer, minimum: 0 }
+            grandTotalMinor: { type: integer, minimum: 0 }
+        payment:
+          type: object
+          additionalProperties: false
+          required: [paymentId, status, amountMinor, provider, confirmedAt]
+          properties:
+            paymentId:
+              type: string
+              pattern: "^(PAY-.+|[a-z][a-z0-9]{23,31})$"
+              description: "`Payment.id`."
+            status: { type: string, enum: [CONFIRMED] }
+            amountMinor:
+              {
+                type: integer,
+                minimum: 1,
+                description: Equals `totals.grandTotalMinor`.,
+              }
+            provider: { type: string, maxLength: 100 }
+            providerReference: { type: string, maxLength: 100 }
+            confirmedAt: { type: string, format: date-time }
+    InvoiceLine:
+      type: object
+      properties:
+        productId:
+          { type: string, description: "`OrderLine.id`, or `shipping`." }
+        description: { type: [string, "null"] }
+        quantity: { type: integer }
+        unitPriceMinor: { type: [integer, "null"] }
+        discountMinor: { type: [integer, "null"] }
+        netMinor: { type: integer }
+        vatRatePercent: { type: integer, enum: [7, 19] }
+        vatMinor: { type: integer }
+        grossMinor: { type: integer }
+        promotionId: { type: [string, "null"] }
+        sellerId: { type: [string, "null"] }
+        commissionMinor: { type: [integer, "null"] }
+    Invoice:
+      type: object
+      properties:
+        invoiceId: { type: string, examples: [INV-cm4x0k2a90000abcd1234efgh] }
+        orderId: { type: string }
+        customerId: { type: [string, "null"] }
+        currency: { type: string }
+        netTotalMinor: { type: integer, examples: [6817] }
+        vatTotalMinor: { type: integer, examples: [1072] }
+        grossTotalMinor: { type: integer, examples: [7889] }
+        discountTotalMinor: { type: integer, examples: [599] }
+        paymentStatus: { $ref: "#/components/schemas/PaymentStatus" }
+        shipmentStatus: { $ref: "#/components/schemas/ShipmentStatus" }
+        shipmentId: { type: [string, "null"] }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/InvoiceLine" }
+        payments:
+          type: array
+          items:
+            type: object
+            properties:
+              paymentId: { type: string }
+              amountMinor: { type: integer }
+              provider: { type: [string, "null"] }
+              providerReference: { type: [string, "null"] }
+              confirmedAt: { type: [string, "null"] }
+        sellerPayouts:
+          type: array
+          items:
+            type: object
+            properties:
+              sellerId: { type: string }
+              grossMinor: { type: integer }
+              commissionMinor: { type: integer }
+              payoutMinor: { type: integer }
+    InvoiceSummary:
+      type: object
+      properties:
+        invoiceId: { type: string }
+        orderId: { type: string }
+        customerId: { type: [string, "null"] }
+        currency: { type: string }
+        grossTotalMinor: { type: integer }
+        paymentStatus: { $ref: "#/components/schemas/PaymentStatus" }
+        shipmentStatus: { $ref: "#/components/schemas/ShipmentStatus" }

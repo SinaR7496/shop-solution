@@ -1,0 +1,15 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.0, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\youss\PycharmProjects\Latest_Vibe_Coding\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\youss\PycharmProjects\Latest_Vibe_Coding
+configfile: pyproject.toml
+plugins: anyio-4.16.0, playwright-0.10.0
+collecting ... collected 5 items
+
+tests/system/test_story_accounting.py::test_step_f_purchase_creates_invoice_with_pack_price PASSED [ 20%]
+tests/system/test_story_accounting.py::test_step_k_promotion_discount_is_on_the_invoice PASSED [ 40%]
+tests/system/test_story_accounting.py::test_step_l_failed_purchase_has_no_invoice PASSED [ 60%]
+tests/system/test_story_accounting.py::test_step_o_accounting_shows_invoices_and_payments_of_f_and_k PASSED [ 80%]
+tests/system/test_story_accounting.py::test_story_accounting_part_in_order PASSED [100%]
+
+============================== 5 passed in 4.82s ==============================

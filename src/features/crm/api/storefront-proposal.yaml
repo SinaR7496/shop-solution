@@ -1,0 +1,89 @@
+openapi: 3.1.0
+info:
+  title: Storefront API (CRM proposal)
+  version: 0.1.0
+  description: |
+    Endpoints team CRM needs from Storefront. This is our proposal only: team Storefront
+    owns this API. Replace this file with their spec once they publish it.
+    Asked for: spec by week 2, live by week 6.
+    Conventions: /api/v1, success as { data }, failure as { error }.
+servers:
+  - url: http://localhost:4011
+    description: Mock server (docker compose up)
+paths:
+  /api/v1/customers/{customerId}/orders:
+    get:
+      operationId: listCustomerOrders
+      summary: List the orders of a customer
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          description: Suite-wide customer ID from Admin & Identity (format not agreed yet).
+          schema:
+            type: string
+          example: c-42
+      responses:
+        "200":
+          description: Orders of the customer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Order"
+              example:
+                data:
+                  - orderId: o-123
+                    customerId: c-42
+                    placedAt: "2026-10-20T10:15:00Z"
+                    items: []
+                    total: 59.90
+        "404":
+          description: Unknown customer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  code: customer_not_found
+                  message: No customer with this ID.
+components:
+  schemas:
+    Order:
+      type: object
+      required: [orderId, customerId, placedAt, items, total]
+      properties:
+        orderId:
+          type: string
+        customerId:
+          type: string
+        placedAt:
+          type: string
+          format: date-time
+          description: Needed to place the order on the customer timeline.
+        items:
+          type: array
+          description: Line items. Fields to be agreed with Storefront.
+          items:
+            type: object
+        total:
+          type: number
+          description: As on the slides (59.90). Still open whether to use integer minor units plus currency, which avoids rounding errors.
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string

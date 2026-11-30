@@ -17,6 +17,7 @@ export {
   type ShopPermissionResult,
 } from "./types/shop-permission";
 export { safeReturnPath } from "./utils/safe-return-path";
+export type { ShopCustomerResult } from "./types/shop-customer";
 export {
   authMessages,
   signInWithEmail,

@@ -112,6 +112,17 @@ Open [localhost:3000](http://localhost:3000).
 
 If PostgreSQL is not ready, check `docker compose ps` and `docker compose logs db`. If port 5432 is occupied, change the host port in `compose.yml` and update `DATABASE_URL` to match. Use `docker compose stop db` to stop the database while retaining its data volume.
 
+## CRM support integration
+
+[CRM guide](src/features/crm/README.md) documents this branch's support port.
+Open `/crm` for staff customer search or `/account/support` for your own support,
+using the existing shared login. The Storefront account menu links to Support.
+The [docs hub](http://localhost:3000/docs/crm) includes the review-candidate API.
+Ticket grants come from Identity's `crm_staff` role. The new read-only customer
+binding export requires Identity review.
+Real order validation, failed-purchase attempts and the full ERP story remain
+external dependencies; the current checkout preview is not an order-owner API.
+
 ## Contributing
 
 Use your fork and a short-lived feature branch. Open a draft against upstream `main`, update the affected contracts, and include the verification results. The [contribution guide](docs/contribution-guide.md) has the branch commands, review steps, and documentation expectations.

@@ -43,7 +43,16 @@ const teams: {
       { label: "Playground", href: "/docs/search-recommendations/playground" },
     ],
   },
-  { slug: "accounting", name: "Accounting" },
+  {
+    slug: "accounting",
+    name: "Accounting",
+    description: "Paid order in, invoice out",
+    links: [
+      { label: "API docs", href: "/docs/accounting" },
+      { label: "OpenAPI contract", href: "/docs/accounting/openapi.yaml" },
+      { label: "Invoice workspace", href: "/accounting/invoices" },
+    ],
+  },
   {
     slug: "admin-identity",
     name: "Admin & Identity",
@@ -56,7 +65,18 @@ const teams: {
     ],
   },
   { slug: "analytics-reporting", name: "Analytics & Reporting" },
-  { slug: "crm", name: "CRM" },
+  {
+    slug: "crm",
+    name: "CRM",
+    description:
+      "Native-session customer support, staff replies and internal notes",
+    links: [
+      { label: "CRM guide", href: "/docs/crm" },
+      { label: "Staff workspace", href: "/crm" },
+      { label: "My support", href: "/account/support" },
+      { label: "OpenAPI contract", href: "/docs/crm/openapi.yaml" },
+    ],
+  },
   {
     slug: "logistics",
     name: "Logistics",

@@ -1,0 +1,1126 @@
+openapi: 3.1.0
+info:
+  title: ERP Accounting API
+  version: 0.5.0
+  summary: Invoices, payments and credit notes of the ERP Accounting module.
+  description: |
+    The Accounting module turns each Storefront order into exactly one invoice with
+    German VAT, books payments against invoices and turns accepted Logistics returns
+    into credit notes. It never moves real money.
+
+    Conventions (see MODULE.md):
+    - Money is always an integer number of cents in fields ending in `_minor`, plus a
+      `currency`. Never floats. Only `EUR` is supported.
+    - VAT rates: `standard` = 19 %, `reduced` = 7 %. Percents are whole numbers.
+    - ID prefixes: `ORD-` order (Storefront), `INV-` invoice, `CN-` credit note,
+      `PAY-` payment, `RET-` return (Logistics). The invoice number equals the order
+      number: order `ORD-1042` gets invoice `INV-1042`. Since 0.4.0 an order may also
+      carry the shared database's order ID (a cuid); it gets the invoice `INV-<that ID>`.
+    - Invoices are never changed after creation; a return creates a credit note.
+
+    Shipments (session 7, flow with Logistics, see docs/session7/flow.md): an order
+    may carry a `shipping_address`. When its invoice is paid, Accounting itself calls
+    Logistics `POST /shipments` and shows the result in `shipment` on the invoice.
+    The payment is always booked first; if Logistics is down the shipment stays
+    `pending` and is retried.
+
+    Week 8 (the finished, tested ERP; specs/story-week8/spec.md):
+    - VAT-inclusive orders: shop prices include VAT (Marketplace 3.0.0: "1999 = EUR 19.99,
+      VAT included"; Marketing's discounts are computed on those prices). With
+      `prices_include_vat: true` the items carry `unit_price_gross_minor` and
+      `discount_gross_minor`; per line Accounting extracts VAT = gross x rate / (100 + rate),
+      rounded half up, and net = gross - VAT. Without it (default `false`) the items carry net
+      prices exactly as in 0.2.0. One order never mixes the two.
+    - Invoice lines show what they were priced from: `unit_price_net_minor`,
+      `discount_net_minor`, `packaging_unit` (e.g. `pack-4`: the price is the pack
+      price set by the product owner, never 4 x the single price) and `promotion_id`
+      (from Marketing; the discount amount comes with the order). The invoice lists
+      its `payments` and `discount_total_minor`.
+    - `POST /reset` brings the module to a known test state. It exists only on test
+      and demo systems (`ACCOUNTING_ENABLE_RESET=1`); elsewhere it answers 404.
+    - One login: on the shared system (`ACCOUNTING_AUTH_MODE=identity`) every
+      operation except `getHealth` and `resetModule` needs the shared Admin & Identity
+      session, as the cookie `erp_access_token` or as `Authorization: Bearer <session
+      token>`. Accounting checks it with Admin & Identity `GET /auth/check` and the
+      permission `accounting:invoices:read` (GET) or `accounting:invoices:write` (POST),
+      the naming of docs/authentication.md, configurable until Admin & Identity confirms it:
+      401 without a valid session, 403 without the permission, 503 if Admin & Identity
+      cannot be reached. Locally (`off`, the default) no session is needed.
+    - Errors keep `detail` and also carry the shared error envelope
+      `error: {code, message}` (docs/authentication.md): `VALIDATION_ERROR` (422),
+      `NOT_FOUND` (404), `CONFLICT` (409), `UNAUTHENTICATED` (401), `FORBIDDEN` (403),
+      `IDENTITY_UNAVAILABLE` (503).
+
+    Since 0.4.0 (decisions Accounting takes itself, docs/session8/decisions.md):
+    - The invoice is the binding tax document. Checkout may send the VAT it showed per
+      line (`tax_minor`); if it differs from Accounting's VAT the order is rejected
+      (422), so the customer never sees two VAT amounts. Formula: VAT on the line after
+      its discount, rounded half up per line.
+    - Marketplace commission: a seller line may carry the seller's rate at purchase
+      (`commission_basis_points`, 1200 = 12 %). Commission = line gross after discount
+      x rate / 10000, rounded half up; the invoice lists `seller_payouts` per seller
+      (gross, commission, payout = gross - commission).
+
+    Since 0.5.0 (Storefront owns checkout, orders and payments and sends Accounting the
+    paid order, docs/session8/decisions.md):
+    - `POST /invoices` may carry the confirmed `payment` (the shared `Payment.id`,
+      amount, provider, provider reference, confirmation time). The invoice is then
+      created and paid in one call; a wrong amount -> 422 and nothing is created.
+    - It may carry the order's `totals` (`tax_minor`, `gross_minor`), checked against
+      the invoice like `tax_minor` per line (binding invoice; mismatch -> 422).
+    - Order items may carry a `description` (what was sold), shown on the invoice line.
+    - `payment_id` accepts our `PAY-...` or the shared database's payment ID (cuid).
+    - `ACCOUNTING_AUTH_MODE=token`: only the shared app's server may call the API, with
+      `Authorization: Bearer <ACCOUNTING_API_TOKEN>`; the app checks the user's session
+      itself. Wrong or missing token -> 401.
+
+    Changelog:
+    - 0.5.0 (week 8, additions only, no breaking change): optional `payment` and
+      `totals` on Order; optional `description` on OrderItem and InvoiceLine;
+      `provider`, `provider_reference`, `confirmed_at` on PaymentRecord; `payment_id`
+      also accepts a cuid (Payment and PaymentRecord); security scheme `serviceToken`.
+    - 0.4.0 (week 8, additions only, no breaking change): `order_id` also accepts the
+      shared database's order ID (cuid), on Order and in the listInvoices filter;
+      optional `tax_minor` and `commission_basis_points` on OrderItem;
+      `seller_id`, `commission_basis_points`, `commission_minor` on InvoiceLine;
+      `seller_payouts` on Invoice.
+    - 0.3.0 (week 8, additions only, no breaking change): new operations `getHealth`
+      (`GET /health`) and `resetModule` (`POST /reset`); `prices_include_vat` on Order and Invoice with
+      `unit_price_gross_minor` / `discount_gross_minor` on OrderItem and InvoiceLine
+      (`unit_price_net_minor` is required only for net orders); `error` envelope on Error;
+      optional `packaging_unit`
+      and `promotion_id` on OrderItem (a `promotion_id` needs a discount
+      above 0, net or gross, else 422); `unit_price_net_minor`, `discount_net_minor`,
+      `packaging_unit`, `promotion_id` on InvoiceLine (the net pair is null in a
+      VAT-inclusive order); `discount_total_minor` and
+      `payments` on Invoice; `customer_id`, `discount_total_minor` on
+      InvoiceSummary; query parameters `customer_id` and `order_id` (our `ORD-...`
+      or Storefront's `O-...`) on listInvoices; security schemes for the shared
+      session and responses 401 / 403 / 503 on every invoice operation.
+    - 0.2.0 (session 7, additions only, no breaking change): optional
+      `shipping_address` / `shipping_method` / `storefront_order_id` on Order;
+      `customer_id`, `storefront_order_id`, `shipping_address`, `shipping_method`,
+      `shipment` on Invoice; `shipment_status`,
+      `shipment_id` on InvoiceSummary; query parameter `shipment_status` on
+      listInvoices; new operation `requestShipment`. Default port moved to 8003
+      (Logistics uses 8000, the Storefront Orders API 8001).
+    - 0.1.0-draft (session 5): invoices, payments, credit notes.
+servers:
+  - url: http://localhost:8003
+    description: Local in-memory mock
+security:
+  - identityCookie: []
+  - identityBearer: []
+  - serviceToken: []
+  - {}
+tags:
+  - name: system
+  - name: invoices
+  - name: payments
+  - name: credit-notes
+  - name: shipments
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Is the Accounting API running? (since 0.3.0, no login needed)
+      security: []
+      responses:
+        "200":
+          description: The API is running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /reset:
+    post:
+      tags: [system]
+      operationId: resetModule
+      summary: Bring Accounting to a known test state (since 0.3.0, test and demo systems only)
+      description: |
+        Deletes all invoices, payments and credit notes, then loads the chosen
+        dataset: `empty` (default; the start state of the demo story a-o), `demo`
+        (INV-1001 paid, INV-1002 and INV-1003 open) or `flow-demo` (`demo` plus the
+        session 7 orders INV-100001 ... INV-100005). Nothing is sent to other modules.
+        Exists only with `ACCOUNTING_ENABLE_RESET=1`; otherwise 404. Every test run
+        and the live demo start with it. Not offered as an MCP tool.
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetRequest"
+            example:
+              dataset: empty
+      responses:
+        "200":
+          description: Accounting now holds exactly the chosen dataset.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResetResult"
+        "404":
+          description: Reset is disabled on this system.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unknown dataset.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /invoices:
+    get:
+      tags: [invoices]
+      operationId: listInvoices
+      summary: List invoices, optionally filtered by payment status
+      description: |
+        Returns a short summary of every invoice. Use `payment_status=open` to get
+        all invoices that still wait for payment.
+      parameters:
+        - name: payment_status
+          in: query
+          required: false
+          description: Only return invoices with this payment status.
+          schema:
+            $ref: "#/components/schemas/PaymentStatus"
+        - name: shipment_status
+          in: query
+          required: false
+          description: |
+            Only return invoices with this shipment status (since 0.2.0). Use
+            `payment_status=paid&shipment_status=pending` for "paid orders without a
+            shipment yet".
+          schema:
+            $ref: "#/components/schemas/ShipmentStatus"
+        - name: customer_id
+          in: query
+          required: false
+          description: Since 0.3.0. Only the invoices of this customer (CRM, Storefront, step o).
+          schema:
+            type: string
+            examples: [CUS-7]
+        - name: order_id
+          in: query
+          required: false
+          description: |
+            Since 0.3.0. Only the invoice of this order: our `ORD-123456`,
+            Storefront's `O-123456` or (since 0.4.0) the shared database's order ID.
+            An empty list means the order has no invoice (e.g. the failed purchase of step l).
+          schema:
+            type: string
+            pattern: "^((ORD|O)-.+|[a-z][a-z0-9]{23,31})$"
+            examples: [O-123456]
+      responses:
+        "200":
+          description: The (possibly empty) list of invoice summaries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvoiceList"
+        "422":
+          description: Unknown payment_status or shipment_status value, or an order_id that is neither ORD-, O- nor a cuid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/IdentityUnavailable"
+    post:
+      tags: [invoices]
+      operationId: createInvoice
+      summary: Create the invoice for a Storefront order
+      description: |
+        Calculates net, VAT and gross per line and the totals, and stores the invoice
+        with payment status `open`. Exactly one invoice per order: a second request
+        for the same `order_id` returns 409. The new invoice ID is `INV-` plus the
+        order number, e.g. `ORD-1042` -> `INV-1042`.
+
+        Since 0.5.0 the paid order from Storefront (example `paidOrder`) carries the
+        confirmed `payment` and the order `totals`: everything is checked first, then the
+        invoice is created with status `paid` in one step. Shipping is sent as its own
+        item (`product_id: shipping`, standard VAT).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Order"
+            examples:
+              paidOrder:
+                summary: Since 0.5.0. Paid order from Storefront (M1 with Marketing's 10 % off, plus shipping)
+                value:
+                  order_id: cm4x0k2a90000abcd1234efgh
+                  customer_id: cm4x0k2a90002abcd1234cust
+                  currency: EUR
+                  prices_include_vat: true
+                  items:
+                    - product_id: cm4x0k2a90003abcd1234line
+                      description: Merino jumper (M)
+                      quantity: 1
+                      unit_price_gross_minor: 5990
+                      discount_gross_minor: 599
+                      promotion_id: PROMO-M1-10
+                      vat_category: standard
+                      tax_minor: 861
+                    - product_id: shipping
+                      description: Shipping (STANDARD)
+                      quantity: 1
+                      unit_price_gross_minor: 499
+                      vat_category: standard
+                      tax_minor: 80
+                  totals:
+                    tax_minor: 941
+                    gross_minor: 5890
+                  payment:
+                    payment_id: cm4x0k2a90001abcd1234wxyz
+                    amount_minor: 5890
+                    currency: EUR
+                    provider: card-test
+                    provider_reference: ch_test_1
+                    confirmed_at: "2026-11-30T10:15:00Z"
+              netOrder:
+                summary: Net order with shipping address (since 0.2.0)
+                value:
+                  order_id: ORD-1042
+                  customer_id: CUS-7
+                  currency: EUR
+                  items:
+                    - product_id: P-100
+                      seller_id: SEL-1
+                      quantity: 2
+                      unit_price_net_minor: 1999
+                      discount_net_minor: 0
+                      vat_category: standard
+                  shipping_address:
+                    recipient_name: Lea Hoffmann
+                    street: Hauptstr. 5
+                    postal_code: "94469"
+                    city: Deggendorf
+                    country: DE
+                  shipping_method: STANDARD
+      responses:
+        "201":
+          description: Invoice created (with status `paid` when the order carried a payment).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invoice"
+        "409":
+          description: An invoice for this order already exists, or (since 0.5.0) the payment_id was already used.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Invalid order (wrong ID prefix, unknown vat_category, no items, discount larger than line amount, unsupported currency, ...; since 0.5.0 also totals or payment amount different from the invoice).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/IdentityUnavailable"
+  /invoices/{invoice_id}:
+    get:
+      tags: [invoices]
+      operationId: getInvoice
+      summary: Get one invoice with its lines, payment status and credit notes
+      parameters:
+        - $ref: "#/components/parameters/InvoiceId"
+      responses:
+        "200":
+          description: The invoice.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invoice"
+        "404":
+          description: No invoice with this ID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: The ID does not start with `INV-` (e.g. an order ID was sent).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/IdentityUnavailable"
+  /invoices/{invoice_id}/payments:
+    post:
+      tags: [payments]
+      operationId: recordPayment
+      summary: Book a payment that settles an open invoice
+      description: |
+        Allowed status change: `open` -> `paid`. The payment must cover the full
+        `gross_total_minor` of the invoice in the invoice currency (no partial
+        payments). Paying an invoice that is not `open` returns 409.
+
+        Since 0.2.0: if the order has a shipping address, Accounting then asks
+        Logistics for the shipment. The payment stays booked whatever Logistics
+        answers; the outcome is in `shipment.status` of the returned invoice
+        (`created`, `pending` or `rejected`).
+      parameters:
+        - $ref: "#/components/parameters/InvoiceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Payment"
+            example:
+              payment_id: PAY-5001
+              amount_minor: 4758
+              currency: EUR
+      responses:
+        "200":
+          description: Payment booked; the invoice is returned with status `paid`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invoice"
+        "404":
+          description: No invoice with this ID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invoice is not `open`, or the payment_id was already used.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Wrong prefix, wrong currency or amount differs from gross_total_minor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/IdentityUnavailable"
+  /invoices/{invoice_id}/shipment:
+    post:
+      tags: [shipments]
+      operationId: requestShipment
+      summary: Send the shipment request for a paid invoice to Logistics again
+      description: |
+        Since 0.2.0. Retries a `pending` shipment now (instead of waiting for the
+        automatic retry), or a `rejected` one after the data was fixed. If the
+        shipment is already `created`, nothing is sent and the invoice is returned
+        unchanged. Logistics being down is not an error here: the answer is 200 with
+        `shipment.status` still `pending`.
+      parameters:
+        - $ref: "#/components/parameters/InvoiceId"
+      responses:
+        "200":
+          description: The invoice with the new shipment state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Invoice"
+        "404":
+          description: No invoice with this ID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The invoice is not paid, or the order has no shipping address.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: The ID does not start with `INV-`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/IdentityUnavailable"
+  /invoices/{invoice_id}/credit-notes:
+    post:
+      tags: [credit-notes]
+      operationId: createCreditNote
+      summary: Issue a credit note for a Logistics return against an invoice
+      description: |
+        Credits the returned items pro rata from the original invoice lines (so line
+        discounts are respected), with VAT at the same rate. Rules: every product
+        must be on the invoice; `quantity_returned` >= 1; the total returned quantity
+        over all credit notes of the invoice may not exceed the invoiced quantity
+        (409); one credit note per `return_id` (409). IDs are
+        `CN-<invoice number>-<n>`, e.g. the first credit note of `INV-1042` is
+        `CN-1042-1`.
+      parameters:
+        - $ref: "#/components/parameters/InvoiceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReturnEvent"
+            example:
+              return_id: RET-9001
+              order_id: ORD-1042
+              currency: EUR
+              items:
+                - product_id: P-100
+                  quantity_returned: 1
+      responses:
+        "201":
+          description: Credit note created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreditNote"
+        "404":
+          description: No invoice with this ID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: return_id already credited, or more units returned than invoiced over all credit notes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Invalid return (wrong prefix, order_id or currency mismatch, unknown product, bad quantity).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/IdentityUnavailable"
+components:
+  securitySchemes:
+    identityCookie:
+      type: apiKey
+      in: cookie
+      name: erp_access_token
+      description: Since 0.3.0. The shared Admin & Identity session (browser, same site).
+    identityBearer:
+      type: http
+      scheme: bearer
+      description: Since 0.3.0. The same session token, forwarded by a service or the MCP server.
+    serviceToken:
+      type: http
+      scheme: bearer
+      description: |
+        Since 0.5.0, with `ACCOUNTING_AUTH_MODE=token`. The shared app's server sends
+        `ACCOUNTING_API_TOKEN`; it checks the user's session and permission itself.
+  responses:
+    Unauthenticated:
+      description: Since 0.3.0. No valid Admin & Identity session (only when the login check is on).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Since 0.3.0. The session lacks `accounting:invoices:read` (GET) or `accounting:invoices:write` (POST).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    IdentityUnavailable:
+      description: Since 0.3.0. Admin & Identity did not answer, so the login cannot be checked.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  parameters:
+    InvoiceId:
+      name: invoice_id
+      in: path
+      required: true
+      description: Invoice ID, `INV-` plus the order number, e.g. `INV-1042`.
+      schema:
+        type: string
+        pattern: "^INV-.+$"
+        examples: [INV-1042]
+  schemas:
+    PaymentStatus:
+      type: string
+      enum: [open, paid, refunded]
+      description: |
+        `open` = waiting for payment, `paid` = fully paid, `refunded` = fully refunded
+        (reserved; set by refund events, not by this API version).
+    VatCategory:
+      type: string
+      enum: [standard, reduced]
+      description: "`standard` = 19 % VAT, `reduced` = 7 % VAT."
+    Currency:
+      type: string
+      enum: [EUR]
+    ShipmentStatus:
+      type: string
+      enum: [not_required, awaiting_payment, pending, created, rejected]
+      description: |
+        Since 0.2.0. `not_required` = the order has no shipping address;
+        `awaiting_payment` = address known, invoice still open; `pending` = paid,
+        shipment not created yet in Logistics (down or error), retried automatically;
+        `created` = Logistics confirmed it (201, or 409 = already existed);
+        `rejected` = Logistics refused the data (422) or our token (401/403), a human
+        must fix it.
+    ShippingMethod:
+      type: string
+      enum: [STANDARD, EXPRESS]
+      description: Since 0.2.0. Capitals, as Logistics expects. Default `STANDARD`.
+    ShippingAddress:
+      type: object
+      description: Since 0.2.0. Each field 1 to 100 characters; no other fields allowed.
+      required: [recipient_name, street, postal_code, city, country]
+      additionalProperties: false
+      properties:
+        recipient_name:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 100,
+            examples: [Lea Hoffmann],
+          }
+        street:
+          {
+            type: string,
+            minLength: 1,
+            maxLength: 100,
+            examples: [Hauptstr. 5],
+          }
+        postal_code:
+          { type: string, minLength: 1, maxLength: 100, examples: ["94469"] }
+        city:
+          { type: string, minLength: 1, maxLength: 100, examples: [Deggendorf] }
+        country: { type: string, pattern: "^[A-Z]{2}$", examples: [DE] }
+    Shipment:
+      type: object
+      description: Since 0.2.0. Accounting's view of the shipment for this order.
+      required: [status, shipment_id, last_error, attempts]
+      properties:
+        status: { $ref: "#/components/schemas/ShipmentStatus" }
+        shipment_id:
+          {
+            type: [string, "null"],
+            description: Shipment ID from Logistics once created.,
+          }
+        last_error:
+          {
+            type: [string, "null"],
+            description: Why the last attempt did not create the shipment.,
+          }
+        attempts:
+          {
+            type: integer,
+            minimum: 0,
+            description: How often Accounting called Logistics.,
+          }
+    OrderItem:
+      type: object
+      description: |
+        Net order (default): `unit_price_net_minor` (required) and `discount_net_minor`.
+        VAT-inclusive order (`prices_include_vat: true`, since 0.3.0): `unit_price_gross_minor`
+        (required) and `discount_gross_minor`. A field of the other kind -> 422.
+      required: [product_id, quantity, vat_category]
+      properties:
+        product_id: { type: string, examples: [P-100] }
+        seller_id:
+          type: string
+          pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+          examples: [SEL-1]
+          description: Marketplace seller of this line (the shop's own lines have none).
+        commission_basis_points:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          examples: [1200]
+          description: |
+            Since 0.4.0, optional, only with `seller_id`. The seller's commission rate at
+            purchase (1200 = 12 %), read by checkout from the seller. Without it no
+            commission is computed for the line.
+        tax_minor:
+          type: integer
+          minimum: 0
+          examples: [861]
+          description: |
+            Since 0.4.0, optional. The VAT in cents checkout showed for this line. Must equal
+            Accounting's VAT for the line, else 422: the invoice is the binding tax document.
+        quantity: { type: integer, minimum: 1 }
+        unit_price_net_minor:
+          {
+            type: integer,
+            minimum: 0,
+            description: Net unit price in cents. Required in net orders.,
+          }
+        discount_net_minor:
+          {
+            type: integer,
+            minimum: 0,
+            default: 0,
+            description: Net discount for the whole line in cents.,
+          }
+        unit_price_gross_minor:
+          {
+            type: integer,
+            minimum: 0,
+            examples: [5990],
+            description: "Since 0.3.0. Unit price including VAT in cents (VAT-inclusive orders only).",
+          }
+        discount_gross_minor:
+          {
+            type: integer,
+            minimum: 0,
+            default: 0,
+            examples: [599],
+            description: "Since 0.3.0. Discount for the whole line including VAT in cents, e.g. the per-item discount of Marketing's validate converted to cents (VAT-inclusive orders only).",
+          }
+        vat_category: { $ref: "#/components/schemas/VatCategory" }
+        packaging_unit:
+          type: string
+          pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+          examples: [pack-4]
+          description: |
+            Since 0.3.0, optional. The packaging unit sold, as named by the product owner
+            (e.g. `single`, `pack-4`). `unit_price_net_minor` is then the price of ONE such
+            unit (the pack price), and `quantity` counts units (packs).
+        promotion_id:
+          type: string
+          pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+          examples: [PROMO-M1-10]
+          description: |
+            Since 0.3.0, optional. Marketing's promotion that gave `discount_net_minor`.
+            Storefront sends the discount amount Marketing confirmed; Accounting does not
+            compute it. Set only with a discount above 0 (`discount_net_minor` or
+            `discount_gross_minor`), else 422.
+        description:
+          type: string
+          minLength: 1
+          maxLength: 200
+          examples: [Merino jumper (M)]
+          description: Since 0.5.0, optional. What was sold (product name and variant), shown on the invoice line.
+    Order:
+      type: object
+      required: [order_id, currency, items]
+      properties:
+        order_id:
+          type: string
+          pattern: "^(ORD-.+|[a-z][a-z0-9]{23,31})$"
+          examples: [ORD-1042, cm4x0k2a90000abcd1234efgh]
+          description: Our `ORD-...` or, since 0.4.0, the shared database's order ID (cuid).
+        customer_id: { type: string, examples: [CUS-7] }
+        currency: { $ref: "#/components/schemas/Currency" }
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/OrderItem" }
+        shipping_address:
+          $ref: "#/components/schemas/ShippingAddress"
+        shipping_method:
+          $ref: "#/components/schemas/ShippingMethod"
+        prices_include_vat:
+          type: boolean
+          default: false
+          description: |
+            Since 0.3.0. true: the items' prices and discounts include VAT (the shop's
+            convention); Accounting extracts the VAT per line. false: net prices as before.
+        totals:
+          type: object
+          additionalProperties: false
+          description: |
+            Since 0.5.0, optional. The order totals checkout computed (`Order.taxTotalMinor`,
+            `Order.grandTotalMinor`). Each given value must equal the invoice's
+            `vat_total_minor` / `gross_total_minor`, else 422 and nothing is created.
+          properties:
+            tax_minor: { type: integer, minimum: 0, examples: [941] }
+            gross_minor: { type: integer, minimum: 0, examples: [5890] }
+        payment:
+          $ref: "#/components/schemas/ConfirmedPayment"
+        storefront_order_id:
+          type: string
+          pattern: "^O-.+$"
+          examples: [O-123456]
+          description: |
+            Since 0.2.0. Storefront's own ID of the order, same number as `order_id`
+            (`O-123456` for `ORD-123456`; another number -> 422). Optional: if missing it
+            is derived from `order_id`. It is the `orderId` Accounting sends to Logistics,
+            so the Storefront tracking page finds the shipment.
+      description: |
+        Since 0.2.0, `shipping_address` (optional) makes Accounting request a shipment
+        from Logistics once the invoice is paid; `customer_id` is then required.
+    InvoiceLine:
+      type: object
+      required:
+        [
+          product_id,
+          quantity,
+          net_minor,
+          vat_rate_percent,
+          vat_minor,
+          gross_minor,
+        ]
+      properties:
+        product_id: { type: string }
+        quantity: { type: integer }
+        net_minor: { type: integer }
+        vat_rate_percent: { type: integer, enum: [7, 19] }
+        vat_minor: { type: integer }
+        gross_minor: { type: integer }
+        unit_price_net_minor:
+          {
+            type: [integer, "null"],
+            description: Since 0.3.0. Net price of one unit (one pack for a packaging unit); null in a VAT-inclusive order.,
+          }
+        discount_net_minor:
+          {
+            type: [integer, "null"],
+            description: Since 0.3.0. Net discount on this line (0 if none); null in a VAT-inclusive order.,
+          }
+        unit_price_gross_minor:
+          {
+            type: [integer, "null"],
+            description: Since 0.3.0. Unit price including VAT; null in a net order.,
+          }
+        discount_gross_minor:
+          {
+            type: [integer, "null"],
+            description: Since 0.3.0. Discount including VAT (0 if none); null in a net order.,
+          }
+        packaging_unit:
+          {
+            type: [string, "null"],
+            examples: [pack-4],
+            description: Since 0.3.0.,
+          }
+        promotion_id:
+          {
+            type: [string, "null"],
+            examples: [PROMO-M1-10],
+            description: Since 0.3.0. Marketing's promotion behind the discount.,
+          }
+        seller_id:
+          {
+            type: [string, "null"],
+            description: Since 0.4.0. Marketplace seller of the line.,
+          }
+        commission_basis_points:
+          {
+            type: [integer, "null"],
+            description: Since 0.4.0. The seller's rate at purchase.,
+          }
+        commission_minor:
+          {
+            type: [integer, "null"],
+            description: "Since 0.4.0. gross_minor x commission_basis_points / 10000, rounded half up; null without a rate.",
+          }
+        description:
+          {
+            type: [string, "null"],
+            description: Since 0.5.0. What was sold; null if the order did not say.,
+          }
+    SellerPayout:
+      type: object
+      description: Since 0.4.0. What one Marketplace seller earns from this invoice.
+      required: [seller_id, gross_minor, commission_minor, payout_minor]
+      properties:
+        seller_id: { type: string, examples: [SEL-1] }
+        gross_minor:
+          {
+            type: integer,
+            description: Sum of the seller's line gross amounts (what the customer paid).,
+          }
+        commission_minor:
+          {
+            type: integer,
+            description: The shop's commission,
+            sum of the line commissions.,
+          }
+        payout_minor:
+          { type: integer, description: gross_minor - commission_minor. }
+    PaymentRecord:
+      type: object
+      description: Since 0.3.0. A payment booked against the invoice.
+      required: [payment_id, amount_minor, currency]
+      properties:
+        payment_id:
+          { type: string, examples: [PAY-5001, cm4x0k2a90001abcd1234wxyz] }
+        amount_minor: { type: integer }
+        currency: { $ref: "#/components/schemas/Currency" }
+        provider:
+          {
+            type: string,
+            description: Since 0.5.0. Only when the payment said so.,
+          }
+        provider_reference:
+          {
+            type: string,
+            description: Since 0.5.0. Only when the payment said so.,
+          }
+        confirmed_at:
+          {
+            type: string,
+            description: Since 0.5.0. Only when the payment said so.,
+          }
+    CreditNoteRef:
+      type: object
+      required: [credit_note_id, return_id, gross_total_minor]
+      properties:
+        credit_note_id: { type: string, examples: [CN-1042-1] }
+        return_id: { type: string, examples: [RET-9001] }
+        gross_total_minor: { type: integer }
+    Invoice:
+      type: object
+      required:
+        [
+          invoice_id,
+          order_id,
+          currency,
+          net_total_minor,
+          vat_total_minor,
+          gross_total_minor,
+          lines,
+          payment_status,
+          credit_notes,
+        ]
+      properties:
+        invoice_id: { type: string, examples: [INV-1042] }
+        order_id: { type: string, examples: [ORD-1042] }
+        currency: { $ref: "#/components/schemas/Currency" }
+        net_total_minor: { type: integer }
+        vat_total_minor: { type: integer }
+        gross_total_minor: { type: integer }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/InvoiceLine" }
+        payment_status: { $ref: "#/components/schemas/PaymentStatus" }
+        credit_notes:
+          type: array
+          items: { $ref: "#/components/schemas/CreditNoteRef" }
+        customer_id: { type: [string, "null"], description: Since 0.2.0. }
+        storefront_order_id:
+          {
+            type: string,
+            examples: [O-123456],
+            description: Since 0.2.0. Storefront's ID of the order.,
+          }
+        shipping_address:
+          description: Since 0.2.0. null if the order has no shipping address.
+          oneOf:
+            - $ref: "#/components/schemas/ShippingAddress"
+            - type: "null"
+        shipping_method:
+          description: Since 0.2.0. null if the order has no shipping address.
+          oneOf:
+            - $ref: "#/components/schemas/ShippingMethod"
+            - type: "null"
+        shipment: { $ref: "#/components/schemas/Shipment" }
+        discount_total_minor:
+          {
+            type: integer,
+            description: Since 0.3.0. Sum of the line discounts,
+            in the order's price basis (including VAT when prices_include_vat).,
+          }
+        prices_include_vat:
+          { type: boolean, description: Since 0.3.0. The order's price basis. }
+        payments:
+          type: array
+          description: Since 0.3.0. Payments booked against this invoice (at most one today).
+          items: { $ref: "#/components/schemas/PaymentRecord" }
+        seller_payouts:
+          type: array
+          description: Since 0.4.0. One entry per seller whose lines carry a commission rate, sorted by seller_id; empty otherwise.
+          items: { $ref: "#/components/schemas/SellerPayout" }
+    InvoiceSummary:
+      type: object
+      required:
+        [invoice_id, order_id, currency, gross_total_minor, payment_status]
+      properties:
+        invoice_id: { type: string }
+        order_id: { type: string }
+        currency: { $ref: "#/components/schemas/Currency" }
+        gross_total_minor: { type: integer }
+        payment_status: { $ref: "#/components/schemas/PaymentStatus" }
+        shipment_status: { $ref: "#/components/schemas/ShipmentStatus" }
+        shipment_id: { type: [string, "null"], description: Since 0.2.0. }
+        customer_id: { type: [string, "null"], description: Since 0.3.0. }
+        discount_total_minor: { type: integer, description: Since 0.3.0. }
+    InvoiceList:
+      type: object
+      required: [invoices]
+      properties:
+        invoices:
+          type: array
+          items: { $ref: "#/components/schemas/InvoiceSummary" }
+    ConfirmedPayment:
+      type: object
+      description: |
+        Since 0.5.0. The payment Storefront confirmed for this order (the shared `Payment`
+        row with status `CONFIRMED`). `amount_minor` must equal the invoice's
+        `gross_total_minor`; a `payment_id` already booked -> 409.
+      required: [payment_id, amount_minor]
+      properties:
+        payment_id:
+          type: string
+          pattern: "^(PAY-.+|[a-z][a-z0-9]{23,31})$"
+          examples: [cm4x0k2a90001abcd1234wxyz]
+          description: "`Payment.id`."
+        amount_minor: { type: integer, minimum: 1, examples: [5890] }
+        currency: { $ref: "#/components/schemas/Currency" }
+        provider: { type: string, maxLength: 100, examples: [card-test] }
+        provider_reference:
+          { type: string, maxLength: 100, examples: [ch_test_1] }
+        confirmed_at:
+          {
+            type: string,
+            maxLength: 100,
+            examples: ["2026-11-30T10:15:00Z"],
+            description: "`Payment.confirmedAt` (ISO 8601).",
+          }
+    Payment:
+      type: object
+      required: [payment_id, amount_minor, currency]
+      properties:
+        payment_id:
+          type: string
+          pattern: "^(PAY-.+|[a-z][a-z0-9]{23,31})$"
+          examples: [PAY-5001]
+          description: Our `PAY-...` or, since 0.5.0, the shared database's payment ID (cuid).
+        amount_minor:
+          {
+            type: integer,
+            minimum: 1,
+            description: Must equal the invoice gross_total_minor.,
+          }
+        currency: { $ref: "#/components/schemas/Currency" }
+    ReturnItem:
+      type: object
+      required: [product_id, quantity_returned]
+      properties:
+        product_id: { type: string, examples: [P-100] }
+        quantity_returned: { type: integer, minimum: 1 }
+    ReturnEvent:
+      type: object
+      required: [return_id, order_id, currency, items]
+      properties:
+        return_id: { type: string, pattern: "^RET-.+$", examples: [RET-9001] }
+        order_id: { type: string, pattern: "^ORD-.+$", examples: [ORD-1042] }
+        currency: { $ref: "#/components/schemas/Currency" }
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/ReturnItem" }
+    CreditNoteLine:
+      type: object
+      required:
+        [
+          product_id,
+          quantity,
+          net_minor,
+          vat_rate_percent,
+          vat_minor,
+          gross_minor,
+        ]
+      properties:
+        product_id: { type: string }
+        quantity: { type: integer }
+        net_minor: { type: integer }
+        vat_rate_percent: { type: integer, enum: [7, 19] }
+        vat_minor: { type: integer }
+        gross_minor: { type: integer }
+    CreditNote:
+      type: object
+      required:
+        [
+          credit_note_id,
+          invoice_id,
+          order_id,
+          return_id,
+          currency,
+          net_total_minor,
+          vat_total_minor,
+          gross_total_minor,
+          lines,
+        ]
+      properties:
+        credit_note_id: { type: string, examples: [CN-1042-1] }
+        invoice_id: { type: string }
+        order_id: { type: string }
+        return_id: { type: string }
+        currency: { $ref: "#/components/schemas/Currency" }
+        net_total_minor: { type: integer }
+        vat_total_minor: { type: integer }
+        gross_total_minor: { type: integer }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/CreditNoteLine" }
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status: { type: string, enum: [ok] }
+        version: { type: string, examples: [0.5.0] }
+    ResetRequest:
+      type: object
+      properties:
+        dataset:
+          { type: string, enum: [empty, demo, flow-demo], default: empty }
+    ResetResult:
+      type: object
+      required: [dataset, invoice_count]
+      properties:
+        dataset: { type: string, enum: [empty, demo, flow-demo] }
+        invoice_count: { type: integer, minimum: 0 }
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+          description: Short, human-readable reason.
+          examples: ["invoice INV-2000 not found"]
+        error:
+          type: object
+          description: Since 0.3.0. The shared error envelope (docs/authentication.md); `message` equals `detail`.
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                [
+                  VALIDATION_ERROR,
+                  NOT_FOUND,
+                  CONFLICT,
+                  UNAUTHENTICATED,
+                  FORBIDDEN,
+                  IDENTITY_UNAVAILABLE,
+                ]
+            message: { type: string }

@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "accounting": {
+      "module": "accounting",
+      "command": "python",
+      "args": ["../stufe4/erp_accounting_mcp_server.py"],
+      "env": { "ACCOUNTING_API_URL": "http://localhost:8003" }
+    },
+    "accounting_ro": {
+      "module": "accounting",
+      "command": "python",
+      "args": ["../stufe4/erp_accounting_mcp_server.py", "--read-only"],
+      "env": { "ACCOUNTING_API_URL": "http://localhost:8003" }
+    },
+    "logistics": {
+      "module": "logistics",
+      "command": "python",
+      "args": ["${LOGISTICS_MCP_SERVER}"],
+      "env": { "LOGISTICS_API_BASE_URL": "http://localhost:8000" }
+    },
+    "logistics_ro": {
+      "module": "logistics",
+      "command": "python",
+      "args": ["${LOGISTICS_MCP_SERVER}", "--read-only"],
+      "env": { "LOGISTICS_API_BASE_URL": "http://localhost:8000" }
+    }
+  }
+}

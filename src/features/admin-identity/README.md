@@ -29,6 +29,7 @@ Consumers import `index.ts` (client-safe types and `shopPermissions`) or `server
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `readShopActor(headers)`                   | `authenticated` with `{ userId, emailVerified }`, `anonymous` (missing, expired or revoked session) or `unavailable` | Who is signed in. Never returns the session token.                                 |
 | `checkShopPermission(headers, permission)` | `allowed` with the actor, `unauthenticated`, `forbidden` or `unavailable`                                            | Server-side check before a protected page, action or API. Map to 401, 403 and 503. |
+| `resolveShopCustomer(headers)`             | `authenticated` with `{ actor, customerId: string \| null }`, `anonymous` or `unavailable`                           | Read-only canonical binding for CRM self-access.                                   |
 | `getOrCreateCustomer(userId)`              | `{ customerId, userId }`; throws on database errors                                                                  | The user's `Customer` row, created empty on first customer use. Map errors to 503. |
 | `GET /api/v1/identity/customer` (HTTP)     | `200 { data: { userId, customerId } }`, `401`, `503`                                                                 | The same for modules outside the app (CRM); see the HTTP interface below.          |
 
@@ -41,6 +42,11 @@ if (result.kind !== "allowed") return deny(result.kind);
 ```
 
 Rules: check permissions, never role names. The session is re-read on every call without the cookie cache, so a revoked session or a removed role takes effect on the next request. The user ID comes only from the session. An unknown permission name is `forbidden`. Resource rules (own seller via `SellerMember`, own order via `Customer`) stay in the calling feature.
+
+`resolveShopCustomer` looks up the canonical binding by the server-verified
+`User.id` and returns `customerId: null` when the binding is absent. Customer
+provisioning stays with `getOrCreateCustomer`. The new read-only export requires
+Admin & Identity review before merge.
 
 ### Sign-in helpers for Storefront's login pages
 
@@ -134,7 +140,7 @@ Seller access is not a role: it comes from `SellerMember`. Staff roles are grant
 
 ### Staff roles per module
 
-Migration `20261130090000_admin_identity_module_staff_roles` adds one role per module, named `<module>_staff`. A role holds only permissions its team has agreed; the others stay empty until the team names its permissions and a new migration adds them. `20261130120000_admin_identity_crm_ticket_permissions` adds the ticket permissions to `crm_staff` (`support_agent` does not get them).
+Migration `20261130090000_admin_identity_module_staff_roles` adds one role per module, named `<module>_staff`. A role holds only permissions its team has agreed; the others stay empty until the team names its permissions and a new migration adds them. `20261130120000_admin_identity_crm_ticket_permissions` adds the ticket permissions to `crm_staff` (`support_agent` does not get them). `20261130190000_admin_identity_accounting_staff_invoices` gives `accounting_staff` the invoice permissions Accounting agreed for `accountant`.
 
 | Role                           | Permissions                                                                                    |
 | ------------------------------ | ---------------------------------------------------------------------------------------------- |
@@ -144,7 +150,7 @@ Migration `20261130090000_admin_identity_module_staff_roles` adds one role per m
 | `storefront_staff`             | open: names not agreed yet                                                                     |
 | `search_recommendations_staff` | open: names not agreed yet                                                                     |
 | `logistics_staff`              | open: names not agreed yet (proposed: `logistics:shipments:read`, `logistics:shipments:write`) |
-| `accounting_staff`             | open: names not agreed yet                                                                     |
+| `accounting_staff`             | `invoices:read`, `invoices:write`                                                              |
 | `marketing_staff`              | open: names not agreed yet                                                                     |
 
 `products:write` stays with `moderator` until the class names the catalog owner. Open question for CRM: whether tickets replace `customer_notes:write`; it stays until CRM answers.

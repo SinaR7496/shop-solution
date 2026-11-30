@@ -1,0 +1,35 @@
+# Live flow, run 2026-11-24
+Logistics: demo_api:app (INTEGRATION.md command) on :8000, our token = their LOGISTICS_ACCOUNTING_TOKEN.
+Accounting: SHIPMENT_RETRY_SECONDS=0 python start.py (:8003).
+
+## 1. POST http://localhost:8003/invoices/INV-100001/payments
+{"payment_id": "PAY-100001", "amount_minor": 2379, "currency": "EUR"}
+
+HTTP/1.1 200 OK
+date: Tue, 24 Nov 2026 16:35:16 GMT
+server: uvicorn
+content-length: 603
+content-type: application/json
+vary: Origin
+
+{"invoice_id":"INV-100001","order_id":"ORD-100001","currency":"EUR","net_total_minor":1999,"vat_total_minor":380,"gross_total_minor":2379,"lines":[{"product_id":"P-100","quantity":1,"net_minor":1999,"vat_rate_percent":19,"vat_minor":380,"gross_minor":2379}],"payment_status":"paid","credit_notes":[],"customer_id":"CUS-1","storefront_order_id":"O-100001","shipping_address":{"recipient_name":"Lea Hoffmann","street":"Hauptstr. 5","postal_code":"94469","city":"Deggendorf","country":"DE"},"shipping_method":"STANDARD","shipment":{"status":"created","shipment_id":"S-2005","last_error":null,"attempts":1}}
+
+Accounting log:
+FLOW ORD-100001 (O-100001) -> Logistics POST /shipments -> 201 => shipment created
+
+## 2. Does Logistics have a shipment for orderId O-100001?
+Reading it is forbidden for the Accounting token (role: create only, see docs/session7/logistics-issues.md), so the documented 409 check was used.
+
+GET /shipments?orderId=O-100001 (Accounting token) -> 403 {"error":{"code":"FORBIDDEN","message":"This service cannot perform that operation"}}
+GET /shipments/S-2005 (Accounting token) -> 403 {"error":{"code":"FORBIDDEN","message":"This service cannot perform that operation"}}
+POST /shipments again for orderId O-100001 (Accounting token, same body as the flow):
+{"orderId": "O-100001", "customerId": "CUS-1", "paymentStatus": "PAID", "shippingAddress": {"recipientName": "Lea Hoffmann", "street": "Hauptstr. 5", "postalCode": "94469", "city": "Deggendorf", "country": "DE"}, "shippingMethod": "STANDARD", "paymentReference": "PAY-100001"}
+-> 409 {"error":{"code":"ORDER_ALREADY_HAS_SHIPMENT","message":"Order O-100001 already has a shipment"}}
+
+Logistics access log:
+INFO:     127.0.0.1:61340 - "POST /shipments HTTP/1.1" 201 Created
+INFO:     127.0.0.1:61342 - "GET /shipments?orderId=O-100001 HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:61343 - "GET /shipments/S-2005 HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:61344 - "POST /shipments HTTP/1.1" 409 Conflict
+
+Result: AC-1 met (invoice paid, shipment created, S-2005). Logistics confirms a shipment exists for O-100001 (409 ORDER_ALREADY_HAS_SHIPMENT). Its orderId field could not be read back with our token (403).

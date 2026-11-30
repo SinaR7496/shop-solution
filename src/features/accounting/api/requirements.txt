@@ -1,0 +1,12 @@
+# Accounting module (Python): API, MCP server, agents and tests. Versions as tested on 29 Nov.
+fastapi==0.165.0
+uvicorn==0.54.0
+pydantic==2.14.4
+httpx==0.28.1
+PyYAML==6.0.4
+mcp[cli]==2.3.0
+openai==3.58.0
+pytest==9.2.0
+pytest-playwright==0.10.0
+playwright==1.65.2
+openapi-spec-validator==0.9.0

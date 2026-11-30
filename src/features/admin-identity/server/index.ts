@@ -19,6 +19,7 @@ export {
   type IdentitySeedResult,
 } from "./services/identity-seed";
 export { checkShopPermission, readShopActor } from "./services/shop-actor";
+export { resolveShopCustomer } from "./queries/shop-customer";
 export { grantRole, listUsers, revokeRole } from "./services/role-admin";
 export {
   changeOwnPassword,

@@ -1,0 +1,78 @@
+# API request log for the runs in evidence_llm_run.txt (one API process per prompt, restarted from seed data)
+
+===== Run A - meta-llama-3.1-8b-instruct (original default model), ORIGINAL tool descriptions (after the input_schema fix) | Happy path =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices?payment_status=open -> 200
+API POST /invoices -> 201
+
+===== Run A - meta-llama-3.1-8b-instruct (original default model), ORIGINAL tool descriptions (after the input_schema fix) | Error case =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices/INV-2000 -> 404
+
+===== Run A - meta-llama-3.1-8b-instruct (original default model), ORIGINAL tool descriptions (after the input_schema fix) | Several steps =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API POST /invoices/INV-1002/payments -> 200
+API POST /invoices/INV-1002/credit-notes -> 422
+
+===== Run B - qwen3-30b-a3b-instruct-2507, ORIGINAL tool descriptions | Happy path =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices?payment_status=open -> 200
+API POST /invoices -> 201
+
+===== Run B - qwen3-30b-a3b-instruct-2507, ORIGINAL tool descriptions | Error case =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices/INV-2000 -> 404
+
+===== Run B - qwen3-30b-a3b-instruct-2507, ORIGINAL tool descriptions | Several steps =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API POST /invoices/INV-1002/payments -> 200
+API POST /invoices/INV-1002/credit-notes -> 201
+
+===== Run C - qwen3-30b-a3b-instruct-2507, IMPROVED tool descriptions (run 1) | Happy path =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices?payment_status=open -> 200
+API POST /invoices -> 201
+
+===== Run C - qwen3-30b-a3b-instruct-2507, IMPROVED tool descriptions (run 1) | Error case =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices/INV-2000 -> 404
+
+===== Run C - qwen3-30b-a3b-instruct-2507, IMPROVED tool descriptions (run 1) | Several steps =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API POST /invoices/INV-1002/payments -> 422
+API GET /invoices/INV-1002 -> 200
+API POST /invoices/INV-1002/payments -> 200
+API POST /invoices/INV-1001/credit-notes -> 201
+
+===== Run D - qwen3-30b-a3b-instruct-2507, IMPROVED tool descriptions (run 2) | Happy path =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices?payment_status=open -> 200
+API POST /invoices -> 201
+
+===== Run D - qwen3-30b-a3b-instruct-2507, IMPROVED tool descriptions (run 2) | Error case =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices/INV-2000 -> 404
+
+===== Run D - qwen3-30b-a3b-instruct-2507, IMPROVED tool descriptions (run 2) | Several steps =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API POST /invoices/INV-1002/payments -> 422
+API GET /invoices/INV-1002 -> 200
+API POST /invoices/INV-1002/payments -> 200
+API POST /invoices/INV-1001/credit-notes -> 201
+
+===== Run E - mistral-large-4-1t-a52b, IMPROVED tool descriptions | Happy path =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices?payment_status=open -> 200
+API POST /invoices -> 201
+
+===== Run E - mistral-large-4-1t-a52b, IMPROVED tool descriptions | Error case =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices/INV-2000 -> 404
+
+===== Run E - mistral-large-4-1t-a52b, IMPROVED tool descriptions | Several steps =====
+ERP Accounting API on http://localhost:8000  (docs: /docs)
+API GET /invoices/INV-1002 -> 200
+API GET /invoices/INV-1001 -> 200
+API POST /invoices/INV-1002/payments -> 200
+API POST /invoices/INV-1001/credit-notes -> 201
+

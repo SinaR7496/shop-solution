@@ -1,0 +1,1245 @@
+openapi: 3.1.0
+info:
+  title: Shared ERP CRM support API
+  license:
+    name: ISC
+    identifier: ISC
+  version: 0.5.0
+  description:
+    "Integration review candidate: native Better Auth, canonical customers and own-customer
+    support. Custom writes require an exact same-origin Origin. Storefront order lookup remains a
+    proposal; failed-purchase writes return 503 until a real attempt-owner operation is agreed. This
+    is not a full ERP story result."
+servers:
+  - url: /
+paths:
+  /api/v1/crm/customers/{customerId}/tickets:
+    post:
+      operationId: createSupportTicket
+      summary: Create an order question or failed-purchase ticket
+      description:
+        "Review candidate requiring affected-owner review. Uses the native shared Better Auth
+        session; the actor and canonical customer binding come from Admin & Identity. Missing,
+        expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
+        customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
+        accepted from body fields. Customers may access only their own bound customer; staff require
+        tickets:write. Order references must belong to that customer according to the explicitly
+        configured proposed Storefront API. No agreed purchase-attempt operation exists:
+        failed_purchase currently returns 503 without creating a record."
+      security:
+        - nativeSession: []
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/SupportExternalId"
+      responses:
+        "201":
+          description: CRM-owned record.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SupportTicket"
+              example:
+                data:
+                  id: bf4b7577-7735-493d-9329-72d2c496f414
+                  customerId: c-42
+                  kind: order_question
+                  body: When will my M1 order arrive?
+                  orderId: o-123
+                  createdAt: 2026-11-30T10:00:00Z
+        "400":
+          $ref: "#/components/responses/SupportError400"
+        "401":
+          $ref: "#/components/responses/SupportError401"
+        "403":
+          $ref: "#/components/responses/SupportError403"
+        "404":
+          $ref: "#/components/responses/SupportError404"
+        "500":
+          $ref: "#/components/responses/SupportError500"
+        "502":
+          $ref: "#/components/responses/SupportError502"
+        "503":
+          $ref: "#/components/responses/SupportError503"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSupportTicket"
+            examples:
+              orderQuestion:
+                value:
+                  kind: order_question
+                  body: When will my M1 order arrive?
+                  orderId: o-123
+              failedPurchase:
+                value:
+                  kind: failed_purchase
+                  body: I could not buy more M1 than were in stock.
+                  attemptId: attempt-demo-1
+    get:
+      operationId: listCustomerTickets
+      summary: List customer tickets
+      description:
+        "Review candidate requiring affected-owner review. Uses the native shared Better Auth
+        session; the actor and canonical customer binding come from Admin & Identity. Missing,
+        expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
+        customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
+        accepted from body fields. Customers may access only their own bound customer; staff require
+        tickets:read. Lists are oldest first by createdAt (occurredAt for history), then by stable
+        ID in ascending bytewise lexical order. Apply offset and limit after sorting. A short page
+        ends the current traversal; offset pages are not a snapshot during concurrent writes."
+      security:
+        - nativeSession: []
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/SupportExternalId"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 2147483647
+            default: 0
+      responses:
+        "200":
+          description: Page of records; an empty data array is a successful empty page.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SupportTicket"
+              example:
+                data:
+                  - id: 9d1ec262-fb63-4b21-a7bd-ffdfc823cc12
+                    customerId: c-42
+                    kind: order_question
+                    body: When will my M1 order arrive?
+                    orderId: o-123
+                    createdAt: 2026-11-30T10:00:00Z
+                  - id: f57f994b-3585-4dfc-b008-2aa5a2873b21
+                    customerId: c-42
+                    kind: failed_purchase
+                    body: I could not buy more M1 than were in stock.
+                    attemptId: attempt-demo-1
+                    createdAt: 2026-11-30T10:00:00Z
+        "400":
+          $ref: "#/components/responses/SupportError400"
+        "401":
+          $ref: "#/components/responses/SupportError401"
+        "403":
+          $ref: "#/components/responses/SupportError403"
+        "404":
+          $ref: "#/components/responses/SupportError404"
+        "500":
+          $ref: "#/components/responses/SupportError500"
+        "502":
+          $ref: "#/components/responses/SupportError502"
+        "503":
+          $ref: "#/components/responses/SupportError503"
+  /api/v1/crm/tickets/{ticketId}:
+    get:
+      operationId: getSupportTicket
+      summary: Read a ticket and its order or failed-attempt reference
+      description:
+        "Review candidate requiring affected-owner review. Uses the native shared Better Auth
+        session; the actor and canonical customer binding come from Admin & Identity. Missing,
+        expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
+        customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
+        accepted from body fields. Customers may access only their own bound customer; staff require
+        tickets:read."
+      security:
+        - nativeSession: []
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: CRM-owned record.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SupportTicket"
+              example:
+                data:
+                  id: 9d1ec262-fb63-4b21-a7bd-ffdfc823cc12
+                  customerId: c-42
+                  kind: failed_purchase
+                  body: I could not buy more M1 than were in stock.
+                  attemptId: attempt-demo-1
+                  createdAt: 2026-11-30T10:00:00Z
+        "400":
+          $ref: "#/components/responses/SupportError400"
+        "401":
+          $ref: "#/components/responses/SupportError401"
+        "403":
+          $ref: "#/components/responses/SupportError403"
+        "404":
+          $ref: "#/components/responses/SupportError404"
+        "500":
+          $ref: "#/components/responses/SupportError500"
+        "502":
+          $ref: "#/components/responses/SupportError502"
+        "503":
+          $ref: "#/components/responses/SupportError503"
+  /api/v1/crm/tickets/{ticketId}/replies:
+    post:
+      operationId: createSupportReply
+      summary: Add a customer-visible staff reply
+      description:
+        "Review candidate requiring affected-owner review. Uses the native shared Better Auth
+        session; the actor and canonical customer binding come from Admin & Identity. Missing,
+        expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
+        customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
+        accepted from body fields. Staff permission tickets:reply is mandatory; being the ticket’s
+        customer does not allow a staff reply. Author and creation time are server-derived. Replies
+        are visible to the intended customer; no email or delivery claim."
+      security:
+        - nativeSession: []
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: CRM-owned record.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SupportReply"
+              example:
+                data:
+                  id: 21a43a61-7824-4a82-b4b7-309545131208
+                  ticketId: 9d1ec262-fb63-4b21-a7bd-ffdfc823cc12
+                  authorId: staff-demo-1
+                  body: Your order is being prepared for shipping.
+                  createdAt: 2026-11-30T10:05:00Z
+        "400":
+          $ref: "#/components/responses/SupportError400"
+        "401":
+          $ref: "#/components/responses/SupportError401"
+        "403":
+          $ref: "#/components/responses/SupportError403"
+        "404":
+          $ref: "#/components/responses/SupportError404"
+        "500":
+          $ref: "#/components/responses/SupportError500"
+        "502":
+          $ref: "#/components/responses/SupportError502"
+        "503":
+          $ref: "#/components/responses/SupportError503"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupportReplyInput"
+            examples:
+              staffReply:
+                value:
+                  body: Your order is being prepared for shipping.
+    get:
+      operationId: listSupportReplies
+      summary: Read customer-visible replies
+      description:
+        "Review candidate requiring affected-owner review. Uses the native shared Better Auth
+        session; the actor and canonical customer binding come from Admin & Identity. Missing,
+        expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
+        customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
+        accepted from body fields. Customers may access only their own bound customer; staff require
+        tickets:read. Replies are customer-visible; internal notes are excluded. Lists are oldest
+        first by createdAt (occurredAt for history), then by stable ID in ascending bytewise lexical
+        order. Apply offset and limit after sorting. A short page ends the current traversal; offset
+        pages are not a snapshot during concurrent writes."
+      security:
+        - nativeSession: []
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 2147483647
+            default: 0
+      responses:
+        "200":
+          description: Page of records; an empty data array is a successful empty page.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SupportReply"
+              example:
+                data:
+                  - id: 21a43a61-7824-4a82-b4b7-309545131208
+                    ticketId: 9d1ec262-fb63-4b21-a7bd-ffdfc823cc12
+                    authorId: staff-demo-1
+                    body: Your order is being prepared for shipping.
+                    createdAt: 2026-11-30T10:05:00Z
+        "400":
+          $ref: "#/components/responses/SupportError400"
+        "401":
+          $ref: "#/components/responses/SupportError401"
+        "403":
+          $ref: "#/components/responses/SupportError403"
+        "404":
+          $ref: "#/components/responses/SupportError404"
+        "500":
+          $ref: "#/components/responses/SupportError500"
+        "502":
+          $ref: "#/components/responses/SupportError502"
+        "503":
+          $ref: "#/components/responses/SupportError503"
+  /api/v1/crm/customers/{customerId}/timeline:
+    get:
+      operationId: listCustomerHistory
+      summary: Read chronological sale, shipment, ticket and reply history
+      description:
+        "Review candidate requiring affected-owner review. Uses the native shared Better Auth
+        session; the actor and canonical customer binding come from Admin & Identity. Missing,
+        expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
+        customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
+        accepted from body fields. Customers may access only their own bound customer; staff require
+        customers:read. Lists are oldest first by createdAt (occurredAt for history), then by stable
+        ID in ascending bytewise lexical order. Apply offset and limit after sorting. A short page
+        ends the current traversal; offset pages are not a snapshot during concurrent writes.
+        Sale/shipment entries retain source references and must link to orders belonging to the
+        customer. Internal notes are excluded. A required owner lookup failure returns an error
+        instead of a partial-success timeline."
+      security:
+        - nativeSession: []
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/SupportExternalId"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 2147483647
+            default: 0
+      responses:
+        "200":
+          description: Page of records; an empty data array is a successful empty page.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CustomerHistoryEntry"
+              example:
+                data:
+                  - id: sale-demo-1
+                    customerId: c-42
+                    type: order.placed
+                    occurredAt: 2026-11-30T09:00:00Z
+                    orderId: o-123
+                    source: /storefront
+                    eventId: sale-demo-1
+                  - id: shipment-demo-1
+                    customerId: c-42
+                    type: shipment.dispatched
+                    occurredAt: 2026-11-30T09:30:00Z
+                    orderId: o-123
+                    shipmentId: s-123
+                    source: /logistics
+                    eventId: shipment-demo-1
+                  - id: question-demo-1
+                    customerId: c-42
+                    type: ticket.created
+                    occurredAt: 2026-11-30T10:00:00Z
+                    ticketId: 9d1ec262-fb63-4b21-a7bd-ffdfc823cc12
+                    body: When will my M1 order arrive?
+                  - id: reply-demo-1
+                    customerId: c-42
+                    type: ticket.replied
+                    occurredAt: 2026-11-30T10:05:00Z
+                    ticketId: 9d1ec262-fb63-4b21-a7bd-ffdfc823cc12
+                    replyId: 21a43a61-7824-4a82-b4b7-309545131208
+                    authorId: staff-demo-1
+                    body: Your order is being prepared for shipping.
+        "400":
+          $ref: "#/components/responses/SupportError400"
+        "401":
+          $ref: "#/components/responses/SupportError401"
+        "403":
+          $ref: "#/components/responses/SupportError403"
+        "404":
+          $ref: "#/components/responses/SupportError404"
+        "500":
+          $ref: "#/components/responses/SupportError500"
+        "502":
+          $ref: "#/components/responses/SupportError502"
+        "503":
+          $ref: "#/components/responses/SupportError503"
+  /api/v1/crm/customers:
+    get:
+      security:
+        - nativeSession: []
+      operationId: searchCrmCustomers
+      summary: Staff search of canonical customer profiles
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+            pattern: \S
+            description: Trim before validating the nonempty length.
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 2147483647
+            default: 0
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CrmCustomer"
+              example:
+                data:
+                  - customerId: c-42
+                    displayName: Ada Lovelace
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "401":
+          description: No native session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "403":
+          description: Permission or scope denied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "500":
+          description: Persistence failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "502":
+          description: Invalid owner response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "503":
+          description: Unavailable dependency
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+      description:
+        "Review candidate requiring affected-owner review. Uses the native shared Better Auth
+        session; the actor and canonical customer binding come from Admin & Identity. Missing,
+        expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
+        customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
+        accepted from body fields. Staff permission customers:read is mandatory; customers cannot
+        enumerate other profiles. Search matches canonical customer ID or CRM display name. Trim q
+        before validating its nonempty length. Results sort by customer ID ascending."
+  /api/v1/crm/customers/{customerId}:
+    parameters:
+      - name: customerId
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/SupportExternalId"
+    get:
+      security:
+        - nativeSession: []
+      operationId: getCrmCustomer
+      summary: Own or staff customer profile
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CrmCustomer"
+              example:
+                data:
+                  customerId: c-42
+                  displayName: Ada Lovelace
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "401":
+          description: No native session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "403":
+          description: Permission or scope denied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "500":
+          description: Persistence failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "502":
+          description: Invalid owner response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "503":
+          description: Unavailable dependency
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+      description:
+        "Review candidate requiring affected-owner review. Uses the native shared Better Auth
+        session; the actor and canonical customer binding come from Admin & Identity. Missing,
+        expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
+        customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
+        accepted from body fields. Customers may access only their own bound customer; staff require
+        customers:read. CRM does not provision missing customers."
+  /api/v1/crm/customers/{customerId}/notes:
+    parameters:
+      - name: customerId
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/SupportExternalId"
+    get:
+      security:
+        - nativeSession: []
+      operationId: listCustomerNotes
+      summary: "Staff only: read internal notes (newest first)"
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 2147483647
+            default: 0
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CrmNote"
+              example:
+                data:
+                  - id: 43f31826-018e-4938-b381-809b90277a6e
+                    customerId: c-42
+                    authorId: staff-demo-1
+                    body: Prefers support replies in the shared account.
+                    createdAt: 2026-11-30T10:10:00Z
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "401":
+          description: No native session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "403":
+          description: Permission or scope denied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "500":
+          description: Persistence failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "502":
+          description: Invalid owner response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "503":
+          description: Unavailable dependency
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+      description:
+        "Review candidate requiring affected-owner review. Uses the native shared Better Auth
+        session; the actor and canonical customer binding come from Admin & Identity. Missing,
+        expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
+        customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
+        accepted from body fields. Staff permission customers:read is mandatory; owning the customer
+        profile alone does not allow reading internal notes. Sort newest first by createdAt, then id
+        descending. Notes never appear in customer-visible history."
+    post:
+      security:
+        - nativeSession: []
+      operationId: addCustomerNote
+      summary: "Staff only: create internal note"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SupportReplyInput"
+            example:
+              body: Prefers support replies in the shared account.
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CrmNote"
+              example:
+                data:
+                  id: 43f31826-018e-4938-b381-809b90277a6e
+                  customerId: c-42
+                  authorId: staff-demo-1
+                  body: Prefers support replies in the shared account.
+                  createdAt: 2026-11-30T10:10:00Z
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "401":
+          description: No native session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "403":
+          description: Permission or scope denied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "500":
+          description: Persistence failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "502":
+          description: Invalid owner response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+        "503":
+          description: Unavailable dependency
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmError"
+      description:
+        "Review candidate requiring affected-owner review. Uses the native shared Better Auth
+        session; the actor and canonical customer binding come from Admin & Identity. Missing,
+        expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
+        customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
+        accepted from body fields. Staff permission customer_notes:write is mandatory; customers
+        cannot write internal notes. Author and creation time are server-derived. The canonical
+        customer must already exist."
+components:
+  securitySchemes:
+    nativeSession:
+      type: apiKey
+      in: cookie
+      name: better-auth.session_token
+      description: Native Better Auth session; HTTPS uses the __Secure- cookie. No second login.
+  schemas:
+    SupportExternalId:
+      type: string
+      minLength: 1
+      maxLength: 200
+      pattern: ^\S+$
+      description: Opaque owner-issued identifier, preserved exactly. No whitespace or invented prefix.
+    SupportTicket:
+      oneOf:
+        - $ref: "#/components/schemas/OrderQuestion"
+        - $ref: "#/components/schemas/FailedPurchaseTicket"
+    OrderQuestion:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - customerId
+        - kind
+        - body
+        - orderId
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        customerId:
+          $ref: "#/components/schemas/SupportExternalId"
+        kind:
+          type: string
+          const: order_question
+        body:
+          $ref: "#/components/schemas/SupportMessage"
+        orderId:
+          $ref: "#/components/schemas/SupportExternalId"
+        createdAt:
+          type: string
+          format: date-time
+          pattern: Z$
+          description: UTC timestamp ending in Z.
+    SupportMessage:
+      type: string
+      minLength: 1
+      maxLength: 5000
+      pattern: \S
+      description: Trim before checking length and storing; reject whitespace-only input.
+    FailedPurchaseTicket:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - customerId
+        - kind
+        - body
+        - attemptId
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        customerId:
+          $ref: "#/components/schemas/SupportExternalId"
+        kind:
+          type: string
+          const: failed_purchase
+        body:
+          $ref: "#/components/schemas/SupportMessage"
+        attemptId:
+          $ref: "#/components/schemas/SupportExternalId"
+        createdAt:
+          type: string
+          format: date-time
+          pattern: Z$
+          description: UTC timestamp ending in Z.
+    Error:
+      type: object
+      required:
+        - error
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+    CreateSupportTicket:
+      oneOf:
+        - $ref: "#/components/schemas/OrderQuestionInput"
+        - $ref: "#/components/schemas/FailedPurchaseTicketInput"
+    OrderQuestionInput:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - body
+        - orderId
+      properties:
+        kind:
+          type: string
+          const: order_question
+        body:
+          $ref: "#/components/schemas/SupportMessage"
+        orderId:
+          $ref: "#/components/schemas/SupportExternalId"
+    FailedPurchaseTicketInput:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - body
+        - attemptId
+      properties:
+        kind:
+          type: string
+          const: failed_purchase
+        body:
+          $ref: "#/components/schemas/SupportMessage"
+        attemptId:
+          $ref: "#/components/schemas/SupportExternalId"
+    SupportReply:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - ticketId
+        - authorId
+        - body
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        ticketId:
+          type: string
+          format: uuid
+        authorId:
+          $ref: "#/components/schemas/SupportExternalId"
+        body:
+          $ref: "#/components/schemas/SupportMessage"
+        createdAt:
+          type: string
+          format: date-time
+          pattern: Z$
+          description: UTC timestamp ending in Z.
+    SupportReplyInput:
+      type: object
+      additionalProperties: false
+      required:
+        - body
+      properties:
+        body:
+          $ref: "#/components/schemas/SupportMessage"
+    CustomerHistoryEntry:
+      oneOf:
+        - $ref: "#/components/schemas/SaleHistoryEntry"
+        - $ref: "#/components/schemas/ShipmentHistoryEntry"
+        - $ref: "#/components/schemas/QuestionHistoryEntry"
+        - $ref: "#/components/schemas/ReplyHistoryEntry"
+    SaleHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - customerId
+        - type
+        - occurredAt
+        - orderId
+        - source
+        - eventId
+      properties:
+        id:
+          type: string
+          minLength: 1
+        customerId:
+          $ref: "#/components/schemas/SupportExternalId"
+        type:
+          type: string
+          const: order.placed
+        occurredAt:
+          type: string
+          format: date-time
+          pattern: Z$
+          description: UTC timestamp ending in Z.
+        orderId:
+          $ref: "#/components/schemas/SupportExternalId"
+        source:
+          type: string
+          minLength: 1
+        eventId:
+          type: string
+          minLength: 1
+    ShipmentHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - customerId
+        - type
+        - occurredAt
+        - orderId
+        - shipmentId
+        - source
+        - eventId
+      properties:
+        id:
+          type: string
+          minLength: 1
+        customerId:
+          $ref: "#/components/schemas/SupportExternalId"
+        type:
+          type: string
+          const: shipment.dispatched
+        occurredAt:
+          type: string
+          format: date-time
+          pattern: Z$
+          description: UTC timestamp ending in Z.
+        orderId:
+          $ref: "#/components/schemas/SupportExternalId"
+        shipmentId:
+          $ref: "#/components/schemas/SupportExternalId"
+        source:
+          type: string
+          minLength: 1
+        eventId:
+          type: string
+          minLength: 1
+    QuestionHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - customerId
+        - type
+        - occurredAt
+        - ticketId
+        - body
+      properties:
+        id:
+          type: string
+          minLength: 1
+        customerId:
+          $ref: "#/components/schemas/SupportExternalId"
+        type:
+          type: string
+          const: ticket.created
+        occurredAt:
+          type: string
+          format: date-time
+          pattern: Z$
+          description: UTC timestamp ending in Z.
+        ticketId:
+          type: string
+          format: uuid
+        body:
+          $ref: "#/components/schemas/SupportMessage"
+    ReplyHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - customerId
+        - type
+        - occurredAt
+        - ticketId
+        - replyId
+        - authorId
+        - body
+      properties:
+        id:
+          type: string
+          minLength: 1
+        customerId:
+          $ref: "#/components/schemas/SupportExternalId"
+        type:
+          type: string
+          const: ticket.replied
+        occurredAt:
+          type: string
+          format: date-time
+          pattern: Z$
+          description: UTC timestamp ending in Z.
+        ticketId:
+          type: string
+          format: uuid
+        replyId:
+          type: string
+          format: uuid
+        authorId:
+          $ref: "#/components/schemas/SupportExternalId"
+        body:
+          $ref: "#/components/schemas/SupportMessage"
+    CrmCustomer:
+      type: object
+      required:
+        - customerId
+        - displayName
+      additionalProperties: false
+      properties:
+        customerId:
+          $ref: "#/components/schemas/SupportExternalId"
+        displayName:
+          type:
+            - string
+            - "null"
+    CrmNote:
+      type: object
+      required:
+        - id
+        - customerId
+        - body
+        - authorId
+        - createdAt
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        customerId:
+          $ref: "#/components/schemas/SupportExternalId"
+        body:
+          $ref: "#/components/schemas/SupportMessage"
+        authorId:
+          $ref: "#/components/schemas/SupportExternalId"
+        createdAt:
+          type: string
+          format: date-time
+          pattern: Z$
+          description: UTC timestamp ending in Z.
+    CrmError:
+      type: object
+      required:
+        - error
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+  responses:
+    SupportError400:
+      description: "INVALID_INPUT: Invalid JSON, path, query or body."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: INVALID_INPUT
+              message: Invalid JSON, path, query or body.
+    SupportError401:
+      description: "UNAUTHENTICATED: A valid session is required."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: UNAUTHENTICATED
+              message: A valid session is required.
+    SupportError403:
+      description: "FORBIDDEN: The required permission is missing or the customer scope is denied."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: FORBIDDEN
+              message: The required permission is missing or the customer scope is denied.
+    SupportError404:
+      description: "NOT_FOUND: The customer, ticket or linked owner record does not exist."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: NOT_FOUND
+              message: The customer, ticket or linked owner record does not exist.
+    SupportError500:
+      description: "INTERNAL_ERROR: CRM persistence failed; success is not confirmed."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: CRM persistence failed; success is not confirmed.
+    SupportError502:
+      description: "INVALID_UPSTREAM_RESPONSE: An owner API returned an invalid or unexpected response."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: INVALID_UPSTREAM_RESPONSE
+              message: An owner API returned an invalid or unexpected response.
+    SupportError503:
+      description:
+        "DEPENDENCY_UNAVAILABLE: Authentication or an owner API is unavailable, not configured
+        or timed out; purchase-attempt verification has no agreed operation."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: DEPENDENCY_UNAVAILABLE
+              message: Authentication or the required owner operation is unavailable.
