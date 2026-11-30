@@ -66,10 +66,14 @@ Every piece of data has exactly one owning module; other modules read or change 
 - **IDs and prefixes.** Order ids look like `O-1001` (Accounting's `ORD-` plus
   digits is also accepted). Shipment ids look like `S-2001`. Product ids are
   plain strings such as `M1` and `AA`; the catalog owner defines them.
-- **Session check.** The Logistics adapter (`demo_api.py`) does not read the shared login session; it checks one
-  Bearer token per calling service on `/shipments*`, `/stock*` and `/reset`. The Logistics token may do everything.
-  Accounting may only `POST /shipments`. Storefront may look up a shipment by `orderId`, read the event history,
-  read stock, reserve stock and release a reservation. Wrong or missing token gives 401; a valid token for a
-  forbidden operation gives 403 (tests: `tests/test_partner_access.py`). `/shipping/methods` is public. Open: forwarding
-  the staff session cookie to Admin & Identity is not built in the Logistics service; the class still has to agree
-  how services authenticate.
+- **Session check.** Inside the app the Logistics gateway uses the shared Better Auth session. Outside the app the
+  Logistics service (`demo_api.py`, `identity_session.py`) asks Admin & Identity: with `LOGISTICS_IDENTITY_URL` set, a
+  caller without a service token has its `better-auth.session_token` cookie (only that cookie) forwarded to
+  `GET /api/v1/identity/check?permission=<name>`. 200 lets the request in, 401 and 403 are passed on, anything else is
+  503 (fails closed). No shared secret. Service callers keep their own tokens: Accounting may only `POST /shipments`;
+  Storefront may look up shipments by `orderId`, read events and stock, reserve and release. Tested against a stub that
+  follows Admin & Identity's contract 1.1.0 (`tests/test_identity_session.py`).
+  **Request to Admin & Identity:** add these permissions and grant them to `logistics_staff`: `logistics:shipments:read`,
+  `logistics:shipments:write`, `logistics:stock:read`, `logistics:stock:write`. Until then an unknown name is 403 for
+  everyone, so session mode refuses all staff (safe, but nobody gets in). Not tested against the real Admin & Identity
+  service yet.

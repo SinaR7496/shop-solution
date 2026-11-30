@@ -150,6 +150,15 @@ export function StockPanel() {
         >
           Use demo stock
         </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={() => run(async () => "Stock refreshed.")}
+          className="ml-2"
+        >
+          Refresh stock
+        </Button>
         <form onSubmit={reserve} className="grid gap-3 sm:grid-cols-4">
           <div className="grid gap-2">
             <Label htmlFor="stock-order">Stock order ID</Label>

@@ -100,3 +100,11 @@ def test_stock_gateway_needs_a_session(browser):
     r = context.request.get(BASE + "/api/v1/logistics/stock")
     assert r.status == 401
     context.close()
+
+
+def test_refresh_shows_stock_changed_elsewhere(page):
+    """The demo moves a shipment to IN_TRANSIT in the workspace above; Refresh shows the new stock without a reload."""
+    load_demo_stock(page)
+    page.get_by_role("button", name="Refresh stock").click()
+    expect(page.get_by_text("Stock refreshed.")).to_be_visible()
+    expect(row(page, "M1")).to_be_visible()
