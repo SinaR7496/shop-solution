@@ -86,12 +86,12 @@ ORDER_ARGS = {
 }
 
 
-def test_server_offers_five_tools_with_enums_in_the_schema_and_model_oriented_descriptions(live_api):
+def test_server_offers_the_tools_with_enums_in_the_schema_and_model_oriented_descriptions(live_api):
     async def work(session):
         return (await session.list_tools()).tools
 
     tools = {t.name: t for t in run(live_api, work)}
-    assert set(tools) == {"create_shipment", "get_shipment", "list_shipments", "apply_status_update", "get_shipment_events", "list_shipping_methods"}
+    assert set(tools) == {"create_shipment", "get_shipment", "list_shipments", "apply_status_update", "get_shipment_events", "list_shipping_methods", "get_stock", "reserve_stock"}
     for tool in tools.values():
         assert len(tool.description) > 150, tool.name
         assert "e.g." in tool.description or "Example" in tool.description, tool.name
@@ -171,3 +171,21 @@ def test_unreachable_api_is_reported_as_text():
 
     result = run("http://127.0.0.1:1", work)
     assert not is_error(result) and text_of(result).startswith("ERROR: cannot reach the Logistics API")
+
+
+def test_stock_tools_read_reserve_and_report_a_shortage_as_text(live_api):
+    api.reset_store("story")
+
+    async def work(session):
+        stock = await session.call_tool("get_stock", {"product_id": "M1"})
+        ok = await session.call_tool("reserve_stock", {"order_id": "O-1001", "lines": [{"product_id": "M1", "quantity": 4}, {"product_id": "AA", "quantity": 4}]})
+        short = await session.call_tool("reserve_stock", {"order_id": "O-1002", "lines": [{"product_id": "M1", "quantity": 7}]})
+        unknown = await session.call_tool("get_stock", {"product_id": "ZZ"})
+        return text_of(stock), text_of(ok), text_of(short), text_of(unknown)
+
+    stock, ok, short, unknown = run(live_api, work)
+    assert json.loads(stock) == {"productId": "M1", "onHand": 10, "reserved": 0, "available": 10}
+    assert json.loads(ok)["status"] == "HELD"
+    assert short.startswith("ERROR 409 INSUFFICIENT_STOCK")
+    assert unknown.startswith("ERROR 404 PRODUCT_NOT_FOUND")
+    assert api.STORE.ledger.reservations.keys() == {"O-1001"}  # the refused order left nothing behind

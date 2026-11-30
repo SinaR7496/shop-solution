@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Logistics API
-  version: 1.3.0
+  version: 1.4.0
   summary: Shipments and delivery status for the shop ERP.
   description: |
     Logistics turns paid orders into shipments and tracks them until delivery, return or cancellation.
@@ -11,7 +11,8 @@ info:
     "Order to Shipment" flow (session 7, see docs/session7/flow.md). 1.1.0 adds the optional
     `paymentReference` that Accounting sends with a paid order. 1.2.0 adds `listShippingMethods`
     (`GET /shipping/methods`) for Storefront's checkout. 1.3.0 also accepts order ids like
-    `ORD-100001` (Accounting's format). Additions only, no breaking change.
+    `ORD-100001` (Accounting's format). 1.4.0 adds stock (Logistics owns the available quantity per product),
+    `POST /reset` and optional parcel `items` on shipments. Additions only, no breaking change.
     Changelog: CONTRACT_REVIEW.md.
 
     Identifiers: an order id looks like `O-1001` (Storefront) or `M-2001` (Marketplace), a shipment id like `S-2001`.
@@ -27,6 +28,13 @@ tags:
     description: Create, read and update shipments.
   - name: shipping
     description: Delivery options offered at checkout.
+  - name: stock
+    description: |
+      Available quantity per product (added in 1.4.0). Counted in single units: a pack of 4 batteries is
+      quantity 4 of product AA. Reserved at checkout, reduced when the shipment is handed to the carrier
+      (status IN_TRANSIT), given back on release or when a shipment is cancelled.
+  - name: testing
+    description: Reset to a known test state (added in 1.4.0).
 paths:
   /shipping/methods:
     get:
@@ -265,6 +273,203 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /stock:
+    get:
+      operationId: listStock
+      tags: [stock]
+      summary: List the stock of all products
+      description: Use to see on hand, reserved and available units of every product, sorted by product id.
+      responses:
+        "200":
+          description: All stock levels.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StockLevelList"
+        "422":
+          description: The operation takes no query parameters (code VALIDATION_ERROR).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /stock/{productId}:
+    get:
+      operationId: getStock
+      tags: [stock]
+      summary: Read the stock of one product
+      description: Use at the product page or cart to check `available`. Storefront must not read stock anywhere else.
+      parameters:
+        - $ref: "#/components/parameters/ProductIdPath"
+      responses:
+        "200":
+          description: The stock level.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StockLevel"
+        "404":
+          description: No stock record for this product (code PRODUCT_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: The product id has a wrong format (code VALIDATION_ERROR).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    put:
+      operationId: setStock
+      tags: [stock]
+      summary: Set the units on hand of a product (staff)
+      description: |
+        Use when staff create a product with stock (story steps b and c) or count the warehouse.
+        Creates the stock record if it does not exist. The catalog does not hold stock.
+      parameters:
+        - $ref: "#/components/parameters/ProductIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetStockRequest"
+            example:
+              onHand: 50
+      responses:
+        "200":
+          description: The new stock level.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StockLevel"
+        "409":
+          description: onHand is below the units already reserved (code STOCK_BELOW_RESERVED).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Invalid body or product id (code VALIDATION_ERROR).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /stock/reservations:
+    post:
+      operationId: reserveStock
+      tags: [stock]
+      summary: Reserve stock for an order at checkout
+      description: |
+        All-or-nothing. If one line does not fit, nothing is reserved, no state changes, and the answer
+        is 409 INSUFFICIENT_STOCK with the short products (story step l: no order, no reservation, no invoice).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReserveStockRequest"
+            example:
+              orderId: O-1001
+              lines:
+                - { productId: M1, quantity: 1 }
+                - { productId: AA, quantity: 4 }
+      responses:
+        "201":
+          description: Reserved. The units are no longer available to other orders.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reservation"
+        "404":
+          description: A product has no stock record (code PRODUCT_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Not enough stock (code INSUFFICIENT_STOCK, the message names the products) or the order already has a reservation (code RESERVATION_ALREADY_EXISTS).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Invalid body, for example an empty `lines` or quantity 0 (code VALIDATION_ERROR).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /stock/reservations/{orderId}/release:
+    post:
+      operationId: releaseReservation
+      tags: [stock]
+      summary: Give the reserved units back
+      description: Use when a checkout fails or the order is cancelled before shipping. Repeating the call changes nothing.
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/OrderId"
+      responses:
+        "200":
+          description: The reservation with status RELEASED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reservation"
+        "404":
+          description: No reservation for this order (code RESERVATION_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The goods already left the warehouse (code RESERVATION_NOT_RELEASABLE).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: The order id has a wrong format (code VALIDATION_ERROR).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /reset:
+    post:
+      operationId: resetLogistics
+      tags: [testing]
+      summary: Bring Logistics to a known test state
+      description: |
+        Deletes all shipments, events and reservations. Dataset `empty` leaves no stock; `story` loads the agreed
+        example data (M1: 10 units, AA: 50 single batteries). Only works when the service runs with
+        `LOGISTICS_ALLOW_RESET=1`; otherwise 403 RESET_DISABLED, so it can never run by accident.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetRequest"
+      responses:
+        "200":
+          description: Reset done. Returns the dataset that was loaded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResetResult"
+        "403":
+          description: Reset is not enabled (code RESET_DISABLED).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Unknown dataset (code VALIDATION_ERROR).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   parameters:
     ShipmentIdPath:
@@ -274,7 +479,132 @@ components:
       description: Shipment id, format S- followed by at least 4 digits. Example S-2001.
       schema:
         $ref: "#/components/schemas/ShipmentId"
+    ProductIdPath:
+      name: productId
+      in: path
+      required: true
+      description: Product id as used in the shared story data, for example M1 or AA (battery, single units).
+      schema:
+        $ref: "#/components/schemas/ProductId"
   schemas:
+    ProductId:
+      type: string
+      pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+      description: Product id of the catalog owner. Logistics treats it as opaque.
+      examples: [M1, AA]
+    StockLevel:
+      type: object
+      additionalProperties: false
+      required: [productId, onHand, reserved, available]
+      properties:
+        productId:
+          $ref: "#/components/schemas/ProductId"
+        onHand:
+          type: integer
+          minimum: 0
+          description: Units in the warehouse, including reserved ones that have not shipped yet.
+        reserved:
+          type: integer
+          minimum: 0
+          description: Units held for orders that have not been handed to the carrier.
+        available:
+          type: integer
+          minimum: 0
+          description: onHand minus reserved. This is the number Storefront checks.
+    StockLevelList:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/StockLevel"
+    SetStockRequest:
+      type: object
+      additionalProperties: false
+      required: [onHand]
+      properties:
+        onHand:
+          type: integer
+          minimum: 0
+    ReservationLine:
+      type: object
+      additionalProperties: false
+      required: [productId, quantity]
+      properties:
+        productId:
+          $ref: "#/components/schemas/ProductId"
+        quantity:
+          type: integer
+          minimum: 1
+          description: Single units. A pack of 4 is quantity 4.
+    ReserveStockRequest:
+      type: object
+      additionalProperties: false
+      required: [orderId, lines]
+      properties:
+        orderId:
+          $ref: "#/components/schemas/OrderId"
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ReservationLine"
+    Reservation:
+      type: object
+      additionalProperties: false
+      required: [orderId, status, lines]
+      properties:
+        orderId:
+          $ref: "#/components/schemas/OrderId"
+        status:
+          type: string
+          enum: [HELD, SHIPPED, RELEASED]
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReservationLine"
+    ResetRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        dataset:
+          type: string
+          enum: [empty, story]
+          default: empty
+    ResetResult:
+      type: object
+      additionalProperties: false
+      required: [dataset]
+      properties:
+        dataset:
+          type: string
+          enum: [empty, story]
+    ParcelItem:
+      type: object
+      additionalProperties: false
+      required: [productId, quantity]
+      description: Optional (added in 1.4.0). What is in the parcel, from the catalog owner's product data.
+      properties:
+        productId:
+          $ref: "#/components/schemas/ProductId"
+        quantity:
+          type: integer
+          minimum: 1
+        lengthMm:
+          type: integer
+          minimum: 1
+        widthMm:
+          type: integer
+          minimum: 1
+        heightMm:
+          type: integer
+          minimum: 1
+        weightG:
+          type: integer
+          minimum: 1
+          description: Weight of one unit in grams.
     OrderId:
       type: string
       pattern: "^(O|M|ORD)-[0-9]+$"
@@ -353,6 +683,12 @@ components:
           maxLength: 64
           pattern: "^[A-Za-z0-9-]+$"
           description: Optional (added in 1.1.0). Accounting's reference for the confirmed payment, for example PAY-1. Logistics stores it and returns it on the shipment; it does not check it.
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ParcelItem"
+          description: Optional (added in 1.4.0). Items with dimensions and weight, so Logistics can plan the parcel. Stored and returned with `parcelWeightG`.
     Shipment:
       type: object
       additionalProperties: false
@@ -396,6 +732,15 @@ components:
         paymentReference:
           type: string
           description: Optional (added in 1.1.0). Accounting's payment reference, copied from the order. Present only if Accounting sent one.
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParcelItem"
+          description: Optional (added in 1.4.0). Copied from the order when items with dimensions were sent.
+        parcelWeightG:
+          type: integer
+          minimum: 1
+          description: Optional (added in 1.4.0). Sum of weightG times quantity over all items that have a weight. Present only if at least one item has a weight.
     CarrierStatusUpdate:
       type: object
       additionalProperties: false
@@ -558,6 +903,13 @@ components:
                 - METHOD_NOT_ALLOWED
                 - HTTP_ERROR
                 - INTERNAL_ERROR
+                - PRODUCT_NOT_FOUND
+                - INSUFFICIENT_STOCK
+                - RESERVATION_ALREADY_EXISTS
+                - RESERVATION_NOT_FOUND
+                - RESERVATION_NOT_RELEASABLE
+                - STOCK_BELOW_RESERVED
+                - RESET_DISABLED
             message:
               type: string
               description: Short readable explanation.

@@ -25,17 +25,21 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000", "http
 @app.middleware("http")
 async def require_demo_token(request, call_next):
     # /shipping/methods (contract 1.2.0) is public read-only checkout data, so it needs no token.
-    if request.url.path.startswith("/shipments") and request.method != "OPTIONS":
+    guarded = request.url.path.startswith(("/shipments", "/stock", "/reset"))
+    if guarded and request.method != "OPTIONS":
         authorization = request.headers.get("authorization", "").encode("latin-1")
         if has_token(authorization, TOKEN):
             return await call_next(request)
+        path = request.url.path.rstrip("/")
         if has_token(authorization, ACCOUNTING_TOKEN):
-            allowed = request.method == "POST" and request.url.path.rstrip("/") == "/shipments"
+            allowed = request.method == "POST" and path == "/shipments"
         elif has_token(authorization, STOREFRONT_TOKEN):
-            path = request.url.path.rstrip("/")
             lookup = path == "/shipments" and bool(request.query_params.get("orderId"))
             history = re.fullmatch(r"/shipments/S-[0-9]{4,}/events", path)
-            allowed = request.method == "GET" and (lookup or history is not None)
+            # Stock (1.4.0): Storefront reads stock, reserves at checkout and releases. It never sets stock or resets.
+            stock_read = request.method == "GET" and (path == "/stock" or re.fullmatch(r"/stock/(?!reservations)[A-Za-z0-9][A-Za-z0-9_-]*", path) is not None)
+            reserve = request.method == "POST" and (path == "/stock/reservations" or re.fullmatch(r"/stock/reservations/[A-Z]+-[0-9]+/release", path) is not None)
+            allowed = (request.method == "GET" and (lookup or history is not None)) or stock_read or reserve
         else:
             return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHENTICATED", "message": "A valid adapter token is required"}})
         if not allowed:

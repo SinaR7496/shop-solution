@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import httpx
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 try:  # MCP Python SDK version 2 renamed FastMCP to MCPServer
     from mcp.server.mcpserver import MCPServer as FastMCP
@@ -231,6 +231,51 @@ def list_shipping_methods() -> str:
     in cents, e.g. 499 means 4.99 EUR.
     """
     return _call("GET", "/shipping/methods")
+
+
+ProductId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", description='Product id, e.g. "M1" or "AA"')]
+
+
+@read_tool()
+def get_stock(product_id: ProductId) -> str:
+    """Get the stock of one product (added in contract 1.4.0). Use this before promising that an item can be bought.
+
+    Stock is counted in single units: a pack of 4 AA batteries uses 4 units of product "AA".
+
+    Arguments:
+    - product_id: e.g. "M1" (wireless mouse) or "AA" (battery, single units).
+
+    Returns JSON {"productId", "onHand", "reserved", "available"}. "available" is what can still be reserved.
+    Unknown product: "ERROR 404 PRODUCT_NOT_FOUND: ...".
+    """
+    return _call("GET", f"/stock/{product_id}")
+
+
+class StockLine(BaseModel):
+    product_id: ProductId
+    quantity: int = Field(ge=1, description="Single units. A pack of 4 batteries is quantity 4 of AA.")
+
+
+@write_tool()
+def reserve_stock(order_id: str, lines: list[StockLine]) -> str:
+    """Reserve stock for ONE order at checkout, all products in one call. Use it only when the user asked to reserve.
+
+    An order can be reserved only once, so put every product of the order into "lines" in this single call.
+    It is all-or-nothing: if one product is short, nothing at all is reserved.
+
+    Arguments:
+    - order_id: e.g. "O-1001".
+    - lines: list of {"product_id": "M1", "quantity": 1}; quantity is in single units, so a pack of 4 AA
+      batteries is {"product_id": "AA", "quantity": 4}.
+
+    IMPORTANT: if this returns ERROR 409 INSUFFICIENT_STOCK, nothing was reserved. Do NOT retry with a smaller
+    quantity or another product on your own. Tell the user what is available (get_stock) and ask how to proceed.
+
+    Returns JSON {"orderId", "status": "HELD", "lines": [...]}. Other errors: "ERROR 404 PRODUCT_NOT_FOUND",
+    "ERROR 409 RESERVATION_ALREADY_EXISTS", "ERROR 422 VALIDATION_ERROR".
+    """
+    body = {"orderId": order_id, "lines": [{"productId": l.product_id, "quantity": l.quantity} for l in lines]}
+    return _call("POST", "/stock/reservations", json=body)
 
 
 if __name__ == "__main__":

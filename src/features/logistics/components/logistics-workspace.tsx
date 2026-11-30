@@ -19,6 +19,7 @@ import {
   CardDescription,
 } from "@/shared/components/ui/card";
 import { logisticsRequest } from "../utils/api-client";
+import { StockPanel } from "./stock-panel";
 import {
   statuses,
   type Shipment,
@@ -772,10 +773,11 @@ export function LogisticsWorkspace({
               )}
             </Section>
           </div>
+          <StockPanel />
         </>
       )}
       <footer className="border-t pt-4 text-xs text-muted-foreground">
-        Logistics · Session 6 · Contract v1.3.0 · Data is in memory and resets
+        Logistics · Session 6 · Contract v1.4.0 · Data is in memory and resets
         on restart.
       </footer>
     </main>
