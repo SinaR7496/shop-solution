@@ -38,7 +38,9 @@ async def require_demo_token(request, call_next):
             return await call_next(request)
         path = request.url.path.rstrip("/")
         if has_token(authorization, ACCOUNTING_TOKEN):
-            allowed = request.method == "POST" and path == "/shipments"
+            # Accounting creates the shipment and, after a 409 or a timeout, looks it up by order (1.5.0).
+            lookup = request.method == "GET" and path == "/shipments" and bool(request.query_params.get("orderId"))
+            allowed = (request.method == "POST" and path == "/shipments") or lookup
         elif has_token(authorization, STOREFRONT_TOKEN):
             lookup = path == "/shipments" and bool(request.query_params.get("orderId"))
             history = re.fullmatch(r"/shipments/S-[0-9]{4,}/events", path)

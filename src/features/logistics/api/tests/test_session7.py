@@ -63,7 +63,7 @@ def client():
 
 def test_contract_is_valid_openapi_and_has_version_1_4_0():
     validate(api.SPEC)
-    assert api.SPEC["info"]["version"] == "1.4.0"  # bumped from 1.3.0 by the stock additions
+    assert api.SPEC["info"]["version"] == "1.5.0"  # 1.4.0 stock; 1.5.0 token, Accounting lookup, shipmentId on 409
 
 
 # --- Contract 1.3.0: tolerant input for the partners, nothing else changes ------------------------

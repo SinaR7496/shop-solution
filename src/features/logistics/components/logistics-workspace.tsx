@@ -777,7 +777,7 @@ export function LogisticsWorkspace({
         </>
       )}
       <footer className="border-t pt-4 text-xs text-muted-foreground">
-        Logistics · Session 6 · Contract v1.4.0 · Data is in memory and resets
+        Logistics · Session 6 · Contract v1.5.0 · Data is in memory and resets
         on restart.
       </footer>
     </main>

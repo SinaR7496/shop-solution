@@ -3,6 +3,7 @@
 There is no business logic here. All rules live in the API (shipment_rules.py).
 Run with the MCP Inspector:  mcp dev mcp_server.py
 The API address comes from LOGISTICS_API_BASE_URL (default http://localhost:8000).
+If LOGISTICS_API_TOKEN is set, every request sends it as a bearer token (needed for demo_api.py).
 
 Read-only mode (session 7 safeguard): start with --read-only, or set LOGISTICS_MCP_READ_ONLY=1.
 The two writing tools (create_shipment, apply_status_update) are then not registered at all, so an
@@ -63,7 +64,9 @@ def _call(method: str, path: str, **kwargs) -> str:
     """Send one request to the Logistics API. Always returns text, so the model can read errors."""
     base_url = os.environ.get("LOGISTICS_API_BASE_URL", "http://localhost:8000").rstrip("/")
     try:
-        response = httpx.request(method, base_url + path, timeout=10, **kwargs)
+        token = os.environ.get("LOGISTICS_API_TOKEN")
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        response = httpx.request(method, base_url + path, timeout=10, headers=headers, **kwargs)
     except httpx.HTTPError as e:
         return f"ERROR: cannot reach the Logistics API at {base_url} ({type(e).__name__}). Is it running?"
     if response.is_success:

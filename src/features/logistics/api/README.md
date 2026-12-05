@@ -45,7 +45,7 @@ The interactive documentation is at http://localhost:8000/docs. Every request is
 - `python mcp_server.py` runs it over stdio.
 - `mcp dev mcp_server.py` starts the MCP Inspector. This needs Node.js.
 
-The MCP server reads the API address from the environment variable `LOGISTICS_API_BASE_URL`. The default is `http://localhost:8000`.
+The MCP server reads the API address from the environment variable `LOGISTICS_API_BASE_URL`. The default is `http://localhost:8000`. Against the token adapter (`demo_api.py`), also set `LOGISTICS_API_TOKEN`; the server then sends it as a bearer token.
 
 ### Run the tests
 

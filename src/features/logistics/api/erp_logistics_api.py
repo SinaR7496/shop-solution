@@ -93,8 +93,9 @@ class CarrierStatusUpdate(BaseModel):
 
 
 class ApiError(Exception):
-    def __init__(self, http_status: int, code: str, message: str):
+    def __init__(self, http_status: int, code: str, message: str, shipment_id: str | None = None):
         self.http_status, self.code, self.message = http_status, code, message
+        self.shipment_id = shipment_id  # 1.5.0: names the existing shipment on 409 ORDER_ALREADY_HAS_SHIPMENT
 
 
 class Store:
@@ -166,13 +167,16 @@ async def log_requests(request: Request, call_next):
     return response
 
 
-def error_response(http_status: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse(status_code=http_status, content={"error": {"code": code, "message": message}})
+def error_response(http_status: int, code: str, message: str, shipment_id: str | None = None) -> JSONResponse:
+    error = {"code": code, "message": message}
+    if shipment_id is not None:
+        error["shipmentId"] = shipment_id
+    return JSONResponse(status_code=http_status, content={"error": error})
 
 
 @app.exception_handler(ApiError)
 async def handle_api_error(_: Request, exc: ApiError):
-    return error_response(exc.http_status, exc.code, exc.message)
+    return error_response(exc.http_status, exc.code, exc.message, exc.shipment_id)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -205,8 +209,14 @@ def list_shipping_methods(request: Request):
 @app.post("/shipments", status_code=201)
 def create_shipment(order: OrderReadyForShipping):
     with LOCK:
-        if any(s.order_id == order.orderId for s in STORE.shipments.values()):
-            raise ApiError(409, "ORDER_ALREADY_HAS_SHIPMENT", f"Order {order.orderId} already has a shipment")
+        existing = next((s for s in STORE.shipments.values() if s.order_id == order.orderId), None)
+        if existing is not None:
+            raise ApiError(
+                409,
+                "ORDER_ALREADY_HAS_SHIPMENT",
+                f"Order {order.orderId} already has shipment {existing.shipment_id}",
+                shipment_id=existing.shipment_id,
+            )
         shipment_id = f"S-{STORE.next_number}"
         STORE.next_number += 1
         shipment = rules.create_shipment(shipment_id, order.orderId, order.customerId, order.shippingMethod, now())
