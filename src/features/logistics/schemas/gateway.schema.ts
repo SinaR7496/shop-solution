@@ -40,3 +40,25 @@ export const filterSchema = z
     pageSize: z.coerce.number().int().min(1).max(100).optional(),
   })
   .strict();
+// Stock (contract 1.4.0)
+export const productIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/);
+export const reserveSchema = z
+  .object({
+    orderId: z.string().regex(/^(O|M|ORD)-[0-9]+$/),
+    lines: z
+      .array(
+        z
+          .object({
+            productId: productIdSchema,
+            quantity: z.number().int().min(1),
+          })
+          .strict(),
+      )
+      .min(1),
+  })
+  .strict();
+export const setStockSchema = z
+  .object({ onHand: z.number().int().min(0) })
+  .strict();

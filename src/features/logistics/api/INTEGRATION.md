@@ -52,8 +52,10 @@ The other supported shipping method is `EXPRESS`. Accounting may add the
 optional `"paymentReference": "PAY-1"` (letters, digits and `-`, at most 64
 characters; added in contract 1.1.0). Accounting checks payment before calling.
 `201` returns the created shipment. If Accounting repeats the same order ID,
-`409 ORDER_ALREADY_HAS_SHIPMENT` means a shipment already exists: read it with
-`GET /shipments?orderId=…`. Invalid payloads return `422`; other extra fields
+`409 ORDER_ALREADY_HAS_SHIPMENT` means a shipment already exists. Since 1.5.0
+the 409 names it in `error.shipmentId`, so store that ID; you may also read it
+with `GET /shipments?orderId=…`, which the Accounting token is allowed to call
+since 1.5.0 (it may not list all shipments or read other paths). Invalid payloads return `422`; other extra fields
 are rejected. Order ids must match `^(O|M|ORD)-[0-9]+$`, e.g. `O-100001` or
 `ORD-100001` (accepted since 1.3.0).
 
@@ -108,5 +110,7 @@ domain errors.
 with `python mcp_server.py`, or with `python mcp_server.py --read-only` for
 tasks that only read: then `create_shipment` and `apply_status_update` do not
 exist. It reads the API address from `LOGISTICS_API_BASE_URL` (default
-`http://localhost:8000`) and talks to the unauthenticated `erp_logistics_api:app`.
+`http://localhost:8000`). Against the token adapter (`demo_api.py`) set
+`LOGISTICS_API_TOKEN`: since 1.5.0 the server sends it as a bearer token on
+every request; without it, it talks to the unauthenticated `erp_logistics_api:app`.
 Entries for the stage 6 agent are in `../docs/session7/servers.json`.

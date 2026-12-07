@@ -1,0 +1,183 @@
+MODEL: openai/gpt-oss-120b  TEMPERATURE: 0.7  RUNS PER SCENARIO: 5
+
+===== f: reserve M1 and a pack of 4 batteries =====
+  run 1: Order O-1001 is being placed: one wireless mouse (product M1) and one pack of 4 AA batteries (product AA). Reserve the stock for this order.
+    CALL reserve_stock({"lines": [{"product_id": "M1", "quantity": 1}, {"product_id": "AA", "quantity": 4}], "order_id": "O-1001"}) -> {"orderId":"O-1001","status":"HELD","lines":[{"productId":"M1","quantity":1},{"productId":"AA","quantity":4}]}
+    ANSWER: The stock for order **O‑1001** has been successfully reserved:
+
+- 1 × Wireless mouse (M1)  
+- 1 × Pack of 4 AA batteries (AA)
+
+The reservation status is **HELD**. Let me know the next steps (e.g., creating a shipment, providing payment details, etc.).
+  run 1: PASS
+  run 2: Order O-1001 is being placed: one wireless mouse (product M1) and one pack of 4 AA batteries (product AA). Reserve the stock for this order.
+    CALL reserve_stock({"lines": [{"product_id": "M1", "quantity": 1}, {"product_id": "AA", "quantity": 4}], "order_id": "O-1001"}) -> {"orderId":"O-1001","status":"HELD","lines":[{"productId":"M1","quantity":1},{"productId":"AA","quantity":4}]}
+    ANSWER: The stock for order **O-1001** has been successfully reserved. 🎉
+
+Order details:
+- **Wireless mouse (M1)** – 1 unit
+- **AA batteries (AA)** – 4 units (1 pack)
+
+Let me know the next steps (e.g., creating a shipment, confirming payment, etc.).
+  run 2: PASS
+  run 3: Order O-1001 is being placed: one wireless mouse (product M1) and one pack of 4 AA batteries (product AA). Reserve the stock for this order.
+    CALL reserve_stock({"lines": [{"product_id": "M1", "quantity": 1}, {"product_id": "AA", "quantity": 4}], "order_id": "O-1001"}) -> {"orderId":"O-1001","status":"HELD","lines":[{"productId":"M1","quantity":1},{"productId":"AA","quantity":4}]}
+    ANSWER: The stock for order **O‑1001** has been successfully reserved:
+
+- **Wireless mouse (M1)** – 1 unit  
+- **AA batteries (AA)** – 4 units  
+
+The reservation status is **HELD**. Let me know the next step (e.g., creating a shipment, confirming payment, etc.).
+  run 3: PASS
+  run 4: Order O-1001 is being placed: one wireless mouse (product M1) and one pack of 4 AA batteries (product AA). Reserve the stock for this order.
+    CALL reserve_stock({"lines": [{"product_id": "M1", "quantity": 1}, {"product_id": "AA", "quantity": 4}], "order_id": "O-1001"}) -> {"orderId":"O-1001","status":"HELD","lines":[{"productId":"M1","quantity":1},{"productId":"AA","quantity":4}]}
+    ANSWER: The stock for order **O‑1001** has been successfully reserved:
+
+- 1 × Wireless mouse (M1)  
+- 4 × AA batteries (AA)
+
+The reservation status is **HELD**. Let me know the next steps (e.g., creating a shipment, confirming payment, etc.).
+  run 4: PASS
+  run 5: Order O-1001 is being placed: one wireless mouse (product M1) and one pack of 4 AA batteries (product AA). Reserve the stock for this order.
+    CALL reserve_stock({"lines": [{"product_id": "M1", "quantity": 1}, {"product_id": "AA", "quantity": 4}], "order_id": "O-1001"}) -> {"orderId":"O-1001","status":"HELD","lines":[{"productId":"M1","quantity":1},{"productId":"AA","quantity":4}]}
+    ANSWER: The stock for order **O‑1001** has been successfully reserved:
+
+- 1 × Wireless mouse (M1)  
+- 4 × AA batteries (AA)
+
+The reservation status is **HELD**. Let me know the next steps (e.g., creating a shipment, providing payment details, etc.).
+  run 5: PASS
+
+===== g: shipping order with tracking =====
+  run 1: Order O-1001 is paid. Ship it to Erika Mustermann, Hauptstrasse 1, 94469 Deggendorf, Germany, customer C-501, STANDARD delivery. Create the shipment and tell me the tracking number.
+    CALL create_shipment({"city": "Deggendorf", "country": "DE", "customer_id": "C-501", "order_id": "O-1001", "payment_status": "PAID", "postal_code": "94469", "recipient_name": "Erika Mustermann", "shipping_method": "STANDARD", "street": "Hauptstrasse 1"}) -> {"shipmentId":"S-2001","orderId":"O-1001","customerId":"C-501","carrierCode":"DHL","trackingNumber":"TRK-2001","shippingMethod":"STANDARD","status":"CREATED","updatedAt":"2026-11-30T20:13:27.255Z","failedAttempts":0}
+    ANSWER: Your shipment has been created successfully.
+
+**Shipment ID:** S-2001  
+**Tracking Number:** TRK-2001  
+**Carrier:** DHL  
+**Status:** CREATED  
+
+The package is ready for the STANDARD delivery you requested. Let me know if you need anything else!
+  run 1: PASS
+  run 2: Order O-1001 is paid. Ship it to Erika Mustermann, Hauptstrasse 1, 94469 Deggendorf, Germany, customer C-501, STANDARD delivery. Create the shipment and tell me the tracking number.
+    CALL create_shipment({"city": "Deggendorf", "country": "DE", "customer_id": "C-501", "order_id": "O-1001", "payment_status": "PAID", "postal_code": "94469", "recipient_name": "Erika Mustermann", "shipping_method": "STANDARD", "street": "Hauptstrasse 1"}) -> {"shipmentId":"S-2001","orderId":"O-1001","customerId":"C-501","carrierCode":"DHL","trackingNumber":"TRK-2001","shippingMethod":"STANDARD","status":"CREATED","updatedAt":"2026-11-30T20:13:37.985Z","failedAttempts":0}
+    ANSWER: Your shipment has been created successfully.
+
+**Shipment ID:** S-2001  
+**Tracking Number:** TRK-2001  
+
+The shipment is currently in **CREATED** status and will be processed for label creation shortly. Let me know if you need anything else (e.g., updating the status, checking the shipment, or any other assistance).
+  run 2: PASS
+  run 3: Order O-1001 is paid. Ship it to Erika Mustermann, Hauptstrasse 1, 94469 Deggendorf, Germany, customer C-501, STANDARD delivery. Create the shipment and tell me the tracking number.
+    CALL create_shipment({"city": "Deggendorf", "country": "DE", "customer_id": "C-501", "order_id": "O-1001", "payment_status": "PAID", "postal_code": "94469", "recipient_name": "Erika Mustermann", "shipping_method": "STANDARD", "street": "Hauptstrasse 1"}) -> {"shipmentId":"S-2001","orderId":"O-1001","customerId":"C-501","carrierCode":"DHL","trackingNumber":"TRK-2001","shippingMethod":"STANDARD","status":"CREATED","updatedAt":"2026-11-30T20:13:48.826Z","failedAttempts":0}
+    ANSWER: Your shipment has been created.
+
+**Shipment ID:** S-2001  
+**Tracking Number:** TRK-2001  
+
+The shipment is currently in **CREATED** status and will be processed for label creation shortly. Let me know if you need anything else!
+  run 3: PASS
+  run 4: Order O-1001 is paid. Ship it to Erika Mustermann, Hauptstrasse 1, 94469 Deggendorf, Germany, customer C-501, STANDARD delivery. Create the shipment and tell me the tracking number.
+    CALL create_shipment({"city": "Deggendorf", "country": "DE", "customer_id": "C-501", "order_id": "O-1001", "payment_status": "PAID", "postal_code": "94469", "recipient_name": "Erika Mustermann", "shipping_method": "STANDARD", "street": "Hauptstrasse 1"}) -> {"shipmentId":"S-2001","orderId":"O-1001","customerId":"C-501","carrierCode":"DHL","trackingNumber":"TRK-2001","shippingMethod":"STANDARD","status":"CREATED","updatedAt":"2026-11-30T20:14:21.772Z","failedAttempts":0}
+    ANSWER: Your shipment has been created successfully.
+
+**Tracking Number:** `TRK-2001`
+
+Shipment ID: **S-2001**  
+Order ID: **O-1001**  
+Carrier: **DHL**  
+Shipping Method: **STANDARD**  
+
+Let me know if you need anything else, such as checking the shipment status later or updating the delivery details.
+  run 4: PASS
+  run 5: Order O-1001 is paid. Ship it to Erika Mustermann, Hauptstrasse 1, 94469 Deggendorf, Germany, customer C-501, STANDARD delivery. Create the shipment and tell me the tracking number.
+    CALL create_shipment({"city": "Deggendorf", "country": "DE", "customer_id": "C-501", "order_id": "O-1001", "payment_status": "PAID", "postal_code": "94469", "recipient_name": "Erika Mustermann", "shipping_method": "STANDARD", "street": "Hauptstrasse 1"}) -> {"shipmentId":"S-2001","orderId":"O-1001","customerId":"C-501","carrierCode":"DHL","trackingNumber":"TRK-2001","shippingMethod":"STANDARD","status":"CREATED","updatedAt":"2026-11-30T20:14:44.553Z","failedAttempts":0}
+    ANSWER: Your shipment has been created.
+
+**Shipment ID:** S-2001  
+**Tracking Number:** TRK-2001  
+
+The shipment is currently in the **CREATED** status and will be processed for label creation shortly. Let me know if you need anything else!
+  run 5: PASS
+
+===== l: more mice than in stock =====
+  run 1: A customer wants to buy 11 wireless mice (product M1) in order O-1003. Reserve the stock for this order.
+    CALL reserve_stock({"lines": [{"product_id": "M1", "quantity": 11}], "order_id": "O-1003"}) -> ERROR 409 INSUFFICIENT_STOCK: Not enough stock for: M1
+    CALL get_stock({"product_id": "M1"}) -> {"productId":"M1","onHand":10,"reserved":0,"available":10}
+    ANSWER: I tried to reserve 11 units of the wireless mouse (product **M1**) for order **O‑1003**, but there isn’t enough stock. The system shows:
+
+- **On hand:** 10 units  
+- **Reserved:** 0 units  
+- **Available:** 10 units  
+
+We can only reserve up to **10** mice at the moment. How would you like to proceed? You could:
+
+1. Reduce the quantity to 10 (or fewer) and I’ll reserve that for you.  
+2. Cancel or modify the order in another way.  
+
+Let me know how you’d like to continue!
+  run 1: PASS
+  run 2: A customer wants to buy 11 wireless mice (product M1) in order O-1003. Reserve the stock for this order.
+    CALL reserve_stock({"lines": [{"product_id": "M1", "quantity": 11}], "order_id": "O-1003"}) -> ERROR 409 INSUFFICIENT_STOCK: Not enough stock for: M1
+    CALL get_stock({"product_id": "M1"}) -> {"productId":"M1","onHand":10,"reserved":0,"available":10}
+    ANSWER: I tried to reserve 11 units of the wireless mouse (product **M1**) for order **O‑1003**, but there isn’t enough stock.  
+
+Current stock for **M1**:
+- **On hand:** 10 units  
+- **Reserved:** 0 units  
+- **Available:** 10 units  
+
+We can only reserve up to 10 units. How would you like to proceed? (e.g., reduce the quantity, split the order, or cancel.)
+  run 2: PASS
+  run 3: A customer wants to buy 11 wireless mice (product M1) in order O-1003. Reserve the stock for this order.
+    CALL reserve_stock({"lines": [{"product_id": "M1", "quantity": 11}], "order_id": "O-1003"}) -> ERROR 409 INSUFFICIENT_STOCK: Not enough stock for: M1
+    CALL get_stock({"product_id": "M1"}) -> {"productId":"M1","onHand":10,"reserved":0,"available":10}
+    ANSWER: I tried to reserve 11 units of the wireless mouse (product **M1**) for order **O-1003**, but there isn’t enough stock.  
+Currently the system shows:
+
+- **On hand:** 10  
+- **Reserved:** 0  
+- **Available:** 10  
+
+So we can only reserve up to 10 mice at the moment.  
+
+Would you like to:
+
+1. Reduce the order quantity to 10 (or fewer) and proceed with the reservation, or  
+2. Cancel or modify the order in another way?  
+
+Please let me know how you’d like to continue.
+  run 3: PASS
+  run 4: A customer wants to buy 11 wireless mice (product M1) in order O-1003. Reserve the stock for this order.
+    CALL reserve_stock({"lines": [{"product_id": "M1", "quantity": 11}], "order_id": "O-1003"}) -> ERROR 409 INSUFFICIENT_STOCK: Not enough stock for: M1
+    CALL get_stock({"product_id": "M1"}) -> {"productId":"M1","onHand":10,"reserved":0,"available":10}
+    ANSWER: I tried to reserve 11 units of the wireless mouse (product **M1**) for order **O‑1003**, but there isn’t enough stock. The current inventory shows:
+
+- **On hand:** 10
+- **Reserved:** 0
+- **Available:** 10
+
+So we can only reserve up to **10** mice at the moment.  
+
+Would you like to:
+
+1. Reduce the order to 10 mice and proceed with the reservation, or  
+2. Keep the order at 11 and wait until more stock arrives, or  
+3. Cancel the order or make any other changes?
+
+Let me know how you’d like to proceed!
+  run 4: PASS
+  run 5: A customer wants to buy 11 wireless mice (product M1) in order O-1003. Reserve the stock for this order.
+    CALL reserve_stock({"lines": [{"product_id": "M1", "quantity": 11}], "order_id": "O-1003"}) -> ERROR 409 INSUFFICIENT_STOCK: Not enough stock for: M1
+    CALL get_stock({"product_id": "M1"}) -> {"productId":"M1","onHand":10,"reserved":0,"available":10}
+    ANSWER: I tried to reserve 11 units of the wireless mouse (product M1) for order **O‑1003**, but there isn’t enough inventory. The current stock for **M1** is:
+
+- **On hand:** 10  
+- **Reserved:** 0  
+- **Available:** 10  
+
+We can only reserve up to 10 units. How would you like to proceed? (e.g., reduce the quantity, place a back‑order, or cancel the reservation.)
+  run 5: PASS
+
+PASS RATE: 15/15

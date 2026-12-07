@@ -8,6 +8,11 @@ export const errorTexts: Record<string, string> = {
     "This report is older than the latest update. Check the reported time.",
   VALIDATION_ERROR:
     "The API rejected these values. Check the fields and formats.",
+  INSUFFICIENT_STOCK:
+    "Not enough stock. Nothing was reserved. Lower the quantity or restock.",
+  PRODUCT_NOT_FOUND: "No stock record for this product ID.",
+  RESERVATION_ALREADY_EXISTS: "This order already has a stock reservation.",
+  STOCK_BELOW_RESERVED: "On hand cannot be below the reserved units.",
   UNAUTHENTICATED: "Please sign in again.",
   FORBIDDEN: "You do not have permission to use Logistics.",
   SERVICE_UNAVAILABLE:
@@ -16,10 +21,11 @@ export const errorTexts: Record<string, string> = {
 export async function logisticsRequest<T>(
   path: string,
   init?: RequestInit,
+  resource: "shipments" | "stock" = "shipments",
 ): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api/v1/logistics/shipments${path}`, {
+    response = await fetch(`/api/v1/logistics/${resource}${path}`, {
       ...init,
       headers: { "Content-Type": "application/json", ...init?.headers },
       cache: "no-store",

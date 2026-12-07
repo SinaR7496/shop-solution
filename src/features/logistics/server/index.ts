@@ -10,6 +10,9 @@ export {
   createSchema,
   updateSchema,
   filterSchema,
+  productIdSchema,
+  reserveSchema,
+  setStockSchema,
 } from "../schemas/gateway.schema";
 export { ensureShippingMethod } from "./shipping-methods";
 export {

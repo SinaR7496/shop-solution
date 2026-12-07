@@ -5,6 +5,7 @@ Data lives in memory and is lost on restart.
 """
 
 import math
+import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import shipment_rules as rules
+import stock_rules as stock
 
 SPEC = yaml.safe_load((Path(__file__).parent / "openapi.yaml").read_text(encoding="utf-8"))
 
@@ -37,6 +39,42 @@ class Address(BaseModel):
     country: str = Field(pattern=r"^[A-Z]{2}$")
 
 
+ProductId = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
+OrderIdPath = PathParam(pattern=r"^(O|M|ORD)-[0-9]+$", description="Order id, e.g. O-1001")
+
+
+class ParcelItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    productId: str = ProductId
+    quantity: int = Field(ge=1)
+    lengthMm: int | None = Field(None, ge=1)
+    widthMm: int | None = Field(None, ge=1)
+    heightMm: int | None = Field(None, ge=1)
+    weightG: int | None = Field(None, ge=1)
+
+
+class ReservationLine(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    productId: str = ProductId
+    quantity: int = Field(ge=1)
+
+
+class ReserveStockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    orderId: str = Field(pattern=r"^(O|M|ORD)-[0-9]+$")
+    lines: list[ReservationLine] = Field(min_length=1)
+
+
+class SetStockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    onHand: int = Field(ge=0)
+
+
+class ResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dataset: Literal["empty", "story"] = "empty"
+
+
 class OrderReadyForShipping(BaseModel):
     model_config = ConfigDict(extra="forbid")
     orderId: str = Field(pattern=r"^(O|M|ORD)-[0-9]+$")  # ORD- accepted since 1.3.0
@@ -45,6 +83,7 @@ class OrderReadyForShipping(BaseModel):
     shippingAddress: Address
     shippingMethod: Literal["STANDARD", "EXPRESS"]
     paymentReference: str | None = Field(None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9-]+$")  # added in 1.1.0
+    items: list[ParcelItem] | None = Field(None, min_length=1)  # added in 1.4.0
 
 
 class CarrierStatusUpdate(BaseModel):
@@ -54,8 +93,9 @@ class CarrierStatusUpdate(BaseModel):
 
 
 class ApiError(Exception):
-    def __init__(self, http_status: int, code: str, message: str):
+    def __init__(self, http_status: int, code: str, message: str, shipment_id: str | None = None):
         self.http_status, self.code, self.message = http_status, code, message
+        self.shipment_id = shipment_id  # 1.5.0: names the existing shipment on 409 ORDER_ALREADY_HAS_SHIPMENT
 
 
 class Store:
@@ -64,15 +104,19 @@ class Store:
         self.events: dict[str, list[dict]] = {}
         self.payment_references: dict[str, str] = {}  # added in 1.1.0
         self.next_number = 2001
+        self.items: dict[str, list[dict]] = {}  # parcel items per shipment, added in 1.4.0
+        self.ledger = stock.Ledger(on_hand={}, reservations={})  # stock, added in 1.4.0
 
 
 STORE = Store()
 LOCK = threading.Lock()  # endpoints run in a thread pool; creates and updates must not interleave
 
 
-def reset_store() -> None:
+def reset_store(dataset: str = "empty") -> None:
     global STORE
     STORE = Store()
+    if dataset == "story":
+        STORE.ledger = stock.story_ledger()
 
 
 def now() -> str:
@@ -95,6 +139,12 @@ def to_contract(s: rules.Shipment) -> dict:
     reference = STORE.payment_references.get(s.shipment_id)
     if reference is not None:
         result["paymentReference"] = reference
+    items = STORE.items.get(s.shipment_id)
+    if items:
+        result["items"] = items
+        weights = [i["weightG"] * i["quantity"] for i in items if "weightG" in i]
+        if weights:
+            result["parcelWeightG"] = sum(weights)
     return result
 
 
@@ -117,13 +167,16 @@ async def log_requests(request: Request, call_next):
     return response
 
 
-def error_response(http_status: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse(status_code=http_status, content={"error": {"code": code, "message": message}})
+def error_response(http_status: int, code: str, message: str, shipment_id: str | None = None) -> JSONResponse:
+    error = {"code": code, "message": message}
+    if shipment_id is not None:
+        error["shipmentId"] = shipment_id
+    return JSONResponse(status_code=http_status, content={"error": error})
 
 
 @app.exception_handler(ApiError)
 async def handle_api_error(_: Request, exc: ApiError):
-    return error_response(exc.http_status, exc.code, exc.message)
+    return error_response(exc.http_status, exc.code, exc.message, exc.shipment_id)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -156,8 +209,14 @@ def list_shipping_methods(request: Request):
 @app.post("/shipments", status_code=201)
 def create_shipment(order: OrderReadyForShipping):
     with LOCK:
-        if any(s.order_id == order.orderId for s in STORE.shipments.values()):
-            raise ApiError(409, "ORDER_ALREADY_HAS_SHIPMENT", f"Order {order.orderId} already has a shipment")
+        existing = next((s for s in STORE.shipments.values() if s.order_id == order.orderId), None)
+        if existing is not None:
+            raise ApiError(
+                409,
+                "ORDER_ALREADY_HAS_SHIPMENT",
+                f"Order {order.orderId} already has shipment {existing.shipment_id}",
+                shipment_id=existing.shipment_id,
+            )
         shipment_id = f"S-{STORE.next_number}"
         STORE.next_number += 1
         shipment = rules.create_shipment(shipment_id, order.orderId, order.customerId, order.shippingMethod, now())
@@ -165,6 +224,8 @@ def create_shipment(order: OrderReadyForShipping):
         STORE.events[shipment_id] = []
         if order.paymentReference is not None:
             STORE.payment_references[shipment_id] = order.paymentReference
+        if order.items is not None:
+            STORE.items[shipment_id] = [i.model_dump(exclude_none=True) for i in order.items]
         return to_contract(shipment)
 
 
@@ -213,6 +274,11 @@ def apply_status_update(update: CarrierStatusUpdate, shipmentId: str = ShipmentI
             raise ApiError(422, "VALIDATION_ERROR", str(e))
         STORE.shipments[shipmentId] = result.shipment
         STORE.events[shipmentId].extend(result.events)
+        if result.events:  # stock follows the shipment: handed to the carrier -> reduce, cancelled -> give back
+            if result.shipment.status == "IN_TRANSIT":
+                STORE.ledger = stock.ship_if_reserved(STORE.ledger, shipment.order_id)
+            elif result.shipment.status == "CANCELLED":
+                STORE.ledger = stock.release_if_held(STORE.ledger, shipment.order_id)
         return {"shipment": to_contract(result.shipment), "events": result.events}
 
 
@@ -220,3 +286,80 @@ def apply_status_update(update: CarrierStatusUpdate, shipmentId: str = ShipmentI
 def get_shipment_events(shipmentId: str = ShipmentIdPath):
     find(shipmentId)
     return {"data": STORE.events[shipmentId]}
+
+
+def reservation_to_contract(r: stock.Reservation) -> dict:
+    return {
+        "orderId": r.order_id,
+        "status": r.status,
+        "lines": [{"productId": pid, "quantity": qty} for pid, qty in r.lines],
+    }
+
+
+def stock_level(product_id: str) -> dict:
+    try:
+        return stock.level(STORE.ledger, product_id)
+    except stock.UnknownProductError:
+        raise ApiError(404, "PRODUCT_NOT_FOUND", f"No stock record for product {product_id}")
+
+
+@app.get("/stock")
+def list_stock(request: Request):
+    if request.query_params:
+        raise ApiError(422, "VALIDATION_ERROR", "listStock takes no query parameters")
+    return {"data": stock.levels(STORE.ledger)}
+
+
+@app.post("/stock/reservations", status_code=201)
+def reserve_stock(body: ReserveStockRequest):
+    with LOCK:
+        try:
+            STORE.ledger = stock.reserve(STORE.ledger, body.orderId, [(l.productId, l.quantity) for l in body.lines])
+        except stock.UnknownProductError as e:
+            raise ApiError(404, "PRODUCT_NOT_FOUND", str(e))
+        except stock.InsufficientStockError as e:
+            raise ApiError(409, "INSUFFICIENT_STOCK", str(e))
+        except stock.ReservationExistsError as e:
+            raise ApiError(409, "RESERVATION_ALREADY_EXISTS", str(e))
+        return reservation_to_contract(STORE.ledger.reservations[body.orderId])
+
+
+@app.post("/stock/reservations/{orderId}/release")
+def release_reservation(orderId: str = OrderIdPath):
+    with LOCK:
+        try:
+            STORE.ledger = stock.release(STORE.ledger, orderId)
+        except stock.ReservationNotFoundError as e:
+            raise ApiError(404, "RESERVATION_NOT_FOUND", str(e))
+        except stock.ReservationNotReleasableError as e:
+            raise ApiError(409, "RESERVATION_NOT_RELEASABLE", str(e))
+        return reservation_to_contract(STORE.ledger.reservations[orderId])
+
+
+StockProductPath = PathParam(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", description="Product id, e.g. M1")
+
+
+@app.get("/stock/{productId}")
+def get_stock(productId: str = StockProductPath):
+    return stock_level(productId)
+
+
+@app.put("/stock/{productId}")
+def set_stock(body: SetStockRequest, productId: str = StockProductPath):
+    with LOCK:
+        try:
+            STORE.ledger = stock.set_on_hand(STORE.ledger, productId, body.onHand)
+        except stock.StockBelowReservedError as e:
+            raise ApiError(409, "STOCK_BELOW_RESERVED", str(e))
+        return stock_level(productId)
+
+
+@app.post("/reset")
+def reset(body: ResetRequest | None = None):
+    """Added in 1.4.0. Only when the service runs with LOGISTICS_ALLOW_RESET=1."""
+    if os.environ.get("LOGISTICS_ALLOW_RESET") != "1":
+        raise ApiError(403, "RESET_DISABLED", "Reset is off. Start the service with LOGISTICS_ALLOW_RESET=1 for tests")
+    dataset = body.dataset if body else "empty"
+    with LOCK:
+        reset_store(dataset)
+    return {"dataset": dataset}

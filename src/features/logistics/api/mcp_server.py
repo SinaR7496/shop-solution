@@ -3,6 +3,7 @@
 There is no business logic here. All rules live in the API (shipment_rules.py).
 Run with the MCP Inspector:  mcp dev mcp_server.py
 The API address comes from LOGISTICS_API_BASE_URL (default http://localhost:8000).
+If LOGISTICS_API_TOKEN is set, every request sends it as a bearer token (needed for demo_api.py).
 
 Read-only mode (session 7 safeguard): start with --read-only, or set LOGISTICS_MCP_READ_ONLY=1.
 The two writing tools (create_shipment, apply_status_update) are then not registered at all, so an
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import httpx
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 try:  # MCP Python SDK version 2 renamed FastMCP to MCPServer
     from mcp.server.mcpserver import MCPServer as FastMCP
@@ -63,7 +64,9 @@ def _call(method: str, path: str, **kwargs) -> str:
     """Send one request to the Logistics API. Always returns text, so the model can read errors."""
     base_url = os.environ.get("LOGISTICS_API_BASE_URL", "http://localhost:8000").rstrip("/")
     try:
-        response = httpx.request(method, base_url + path, timeout=10, **kwargs)
+        token = os.environ.get("LOGISTICS_API_TOKEN")
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        response = httpx.request(method, base_url + path, timeout=10, headers=headers, **kwargs)
     except httpx.HTTPError as e:
         return f"ERROR: cannot reach the Logistics API at {base_url} ({type(e).__name__}). Is it running?"
     if response.is_success:
@@ -231,6 +234,51 @@ def list_shipping_methods() -> str:
     in cents, e.g. 499 means 4.99 EUR.
     """
     return _call("GET", "/shipping/methods")
+
+
+ProductId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", description='Product id, e.g. "M1" or "AA"')]
+
+
+@read_tool()
+def get_stock(product_id: ProductId) -> str:
+    """Get the stock of one product (added in contract 1.4.0). Use this before promising that an item can be bought.
+
+    Stock is counted in single units: a pack of 4 AA batteries uses 4 units of product "AA".
+
+    Arguments:
+    - product_id: e.g. "M1" (wireless mouse) or "AA" (battery, single units).
+
+    Returns JSON {"productId", "onHand", "reserved", "available"}. "available" is what can still be reserved.
+    Unknown product: "ERROR 404 PRODUCT_NOT_FOUND: ...".
+    """
+    return _call("GET", f"/stock/{product_id}")
+
+
+class StockLine(BaseModel):
+    product_id: ProductId
+    quantity: int = Field(ge=1, description="Single units. A pack of 4 batteries is quantity 4 of AA.")
+
+
+@write_tool()
+def reserve_stock(order_id: str, lines: list[StockLine]) -> str:
+    """Reserve stock for ONE order at checkout, all products in one call. Use it only when the user asked to reserve.
+
+    An order can be reserved only once, so put every product of the order into "lines" in this single call.
+    It is all-or-nothing: if one product is short, nothing at all is reserved.
+
+    Arguments:
+    - order_id: e.g. "O-1001".
+    - lines: list of {"product_id": "M1", "quantity": 1}; quantity is in single units, so a pack of 4 AA
+      batteries is {"product_id": "AA", "quantity": 4}.
+
+    IMPORTANT: if this returns ERROR 409 INSUFFICIENT_STOCK, nothing was reserved. Do NOT retry with a smaller
+    quantity or another product on your own. Tell the user what is available (get_stock) and ask how to proceed.
+
+    Returns JSON {"orderId", "status": "HELD", "lines": [...]}. Other errors: "ERROR 404 PRODUCT_NOT_FOUND",
+    "ERROR 409 RESERVATION_ALREADY_EXISTS", "ERROR 422 VALIDATION_ERROR".
+    """
+    body = {"orderId": order_id, "lines": [{"productId": l.product_id, "quantity": l.quantity} for l in lines]}
+    return _call("POST", "/stock/reservations", json=body)
 
 
 if __name__ == "__main__":

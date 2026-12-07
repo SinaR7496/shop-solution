@@ -55,3 +55,32 @@ def test_shipping_methods_are_public_for_storefront_checkout(monkeypatch):
         assert client.get("/shipping/methods", headers={"Authorization": "Bearer storefront-test-token"}).status_code == 200
         assert client.get("/shipping/methods").status_code == 200
         assert client.post("/shipping/methods").status_code == 405
+
+
+def test_stock_and_reset_routes_need_the_right_token(monkeypatch):
+    monkeypatch.setenv("LOGISTICS_API_TOKEN", "internal-test-token")
+    monkeypatch.setenv("LOGISTICS_ACCOUNTING_TOKEN", "accounting-test-token")
+    monkeypatch.setenv("LOGISTICS_STOREFRONT_TOKEN", "storefront-test-token")
+    monkeypatch.setenv("LOGISTICS_ALLOW_RESET", "1")
+    monkeypatch.delitem(sys.modules, "erp_logistics_api", raising=False)
+    app = runpy.run_module("demo_api")["app"]
+    internal = {"Authorization": "Bearer internal-test-token"}
+    accounting = {"Authorization": "Bearer accounting-test-token"}
+    storefront = {"Authorization": "Bearer storefront-test-token"}
+    reservation = {"orderId": "O-3001", "lines": [{"productId": "M1", "quantity": 1}]}
+
+    with TestClient(app) as client:
+        assert client.post("/reset", headers=internal, json={"dataset": "story"}).status_code == 200
+        # no token: 401 on every stock and reset route
+        for method, path in [("get", "/stock"), ("get", "/stock/M1"), ("put", "/stock/M1"), ("post", "/stock/reservations"), ("post", "/reset")]:
+            assert getattr(client, method)(path).status_code == 401, path
+        # Accounting has no stock rights
+        assert client.get("/stock", headers=accounting).status_code == 403
+        assert client.post("/stock/reservations", headers=accounting, json=reservation).status_code == 403
+        # Storefront reads, reserves and releases, but never sets stock or resets
+        assert client.get("/stock/M1", headers=storefront).json()["available"] == 10
+        assert client.post("/stock/reservations", headers=storefront, json=reservation).status_code == 201
+        assert client.put("/stock/M1", headers=storefront, json={"onHand": 99}).status_code == 403
+        assert client.post("/reset", headers=storefront, json={"dataset": "empty"}).status_code == 403
+        assert client.post("/stock/reservations/O-3001/release", headers=storefront).status_code == 200
+        assert client.get("/stock/M1", headers=internal).json()["available"] == 10

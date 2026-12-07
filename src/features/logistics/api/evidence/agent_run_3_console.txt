@@ -1,0 +1,110 @@
+MODEL: openai/gpt-oss-20b   TOOLS: create_shipment, get_shipment, list_shipments, apply_status_update, get_shipment_events
+
+===== HAPPY PATH =====
+USER: Order O-3001 of customer C-900 is paid. Ship it to Max Mustermann, Musterstrasse 1, 94469 Deggendorf, Germany, with EXPRESS delivery. Create the shipment and tell me its shipment id, carrier and tracking number.
+[11/09/26 22:09:13] INFO     Processing request of type           server.py:733
+                             ListToolsRequest                                  
+TOOL CALL: create_shipment({"city": "Deggendorf", "country": "DE", "customer_id": "C-900", "order_id": "O-3001", "payment_status": "PAID", "postal_code": "94469", "recipient_name": "Max Mustermann", "shipping_method": "EXPRESS", "street": "Musterstrasse 1"})
+[11/09/26 22:09:15] INFO     Processing request of type           server.py:733
+                             CallToolRequest                                   
+[11/09/26 22:09:21] INFO     HTTP Request: POST                 _client.py:1025
+                             http://localhost:8000/shipments                   
+                             "HTTP/1.1 201 Created"                            
+TOOL RESULT: {"shipmentId":"S-2001","orderId":"O-3001","customerId":"C-900","carrierCode":"UPS","trackingNumber":"TRK-2001","shippingMethod":"EXPRESS","status":"CREATED","updatedAt":"2026-11-09T21:09:21.371Z","failedAttempts":0}
+ANSWER: **Shipment created**
+
+- **Shipment ID:** `S-2001`  
+- **Carrier:** `UPS`  
+- **Tracking number:** `TRK-2001`  
+
+The shipment is now in the `CREATED` state. Let me know if you’d like to proceed with label creation or any other status updates.
+
+===== ERROR CASE =====
+USER: What is the current status of shipment S-9999?
+TOOL CALL: get_shipment({"shipment_id": "S-9999"})
+                    INFO     Processing request of type           server.py:733
+                             CallToolRequest                                   
+[11/09/26 22:09:25] INFO     HTTP Request: GET                  _client.py:1025
+                             http://localhost:8000/shipments/S-                
+                             9999 "HTTP/1.1 404 Not Found"                     
+TOOL RESULT: ERROR 404 SHIPMENT_NOT_FOUND: No shipment with id S-9999
+ANSWER: **Shipment S-9999 not found.**  
+There is no shipment with that ID in the system. If you meant a different shipment or need help locating it, let me know!
+
+===== SEVERAL STEPS =====
+USER: For order O-3001: find its shipment (I do not know the shipment id), mark it LABEL_CREATED at 2027-01-10T09:00:00.000Z and then IN_TRANSIT at 2027-01-10T10:00:00.000Z, and show me its event history.
+TOOL CALL: list_shipments({"order_id": "O-3001"})
+[11/09/26 22:09:26] INFO     Processing request of type           server.py:733
+                             CallToolRequest                                   
+[11/09/26 22:09:30] INFO     HTTP Request: GET                  _client.py:1025
+                             http://localhost:8000/shipments?pa                
+                             ge=1&pageSize=20&orderId=O-3001                   
+                             "HTTP/1.1 200 OK"                                 
+TOOL RESULT: {"data":[{"shipmentId":"S-2001","orderId":"O-3001","customerId":"C-900","carrierCode":"UPS","trackingNumber":"TRK-2001","shippingMethod":"EXPRESS","status":"CREATED","updatedAt":"2026-11-09T21:09:21.371Z","failedAttempts":0}],"pagination":{"page":1,"pageSize":20,"totalItems":1,"totalPages":1}}
+TOOL CALL: apply_status_update({"occurred_at": "2027-01-10T09:00:00.000Z", "shipment_id": "S-2001", "status": "LABEL_CREATED"})
+[11/09/26 22:09:31] INFO     Processing request of type           server.py:733
+                             CallToolRequest                                   
+[11/09/26 22:09:35] INFO     HTTP Request: POST                 _client.py:1025
+                             http://localhost:8000/shipments/S-                
+                             2001/status-updates "HTTP/1.1 200                 
+                             OK"                                               
+TOOL RESULT: {"shipment":{"shipmentId":"S-2001","orderId":"O-3001","customerId":"C-900","carrierCode":"UPS","trackingNumber":"TRK-2001","shippingMethod":"EXPRESS","status":"LABEL_CREATED","updatedAt":"2027-01-10T09:00:00.000Z","failedAttempts":0},"events":[{"shipmentId":"S-2001","orderId":"O-3001","carrierCode":"UPS","trackingNumber":"TRK-2001","previousStatus":"CREATED","status":"LABEL_CREATED","updatedAt":"2027-01-10T09:00:00.000Z","attemptCount":0}]}
+TOOL CALL: apply_status_update({"occurred_at": "2027-01-10T10:00:00.000Z", "shipment_id": "S-2001", "status": "IN_TRANSIT"})
+[11/09/26 22:09:40] INFO     Processing request of type           server.py:733
+                             CallToolRequest                                   
+[11/09/26 22:09:45] INFO     HTTP Request: POST                 _client.py:1025
+                             http://localhost:8000/shipments/S-                
+                             2001/status-updates "HTTP/1.1 200                 
+                             OK"                                               
+TOOL RESULT: {"shipment":{"shipmentId":"S-2001","orderId":"O-3001","customerId":"C-900","carrierCode":"UPS","trackingNumber":"TRK-2001","shippingMethod":"EXPRESS","status":"IN_TRANSIT","updatedAt":"2027-01-10T10:00:00.000Z","failedAttempts":0},"events":[{"shipmentId":"S-2001","orderId":"O-3001","carrierCode":"UPS","trackingNumber":"TRK-2001","previousStatus":"LABEL_CREATED","status":"IN_TRANSIT","updatedAt":"2027-01-10T10:00:00.000Z","attemptCount":0}]}
+TOOL CALL: get_shipment_events({"shipment_id": "S-2001"})
+[11/09/26 22:09:59] INFO     Processing request of type           server.py:733
+                             CallToolRequest                                   
+[11/09/26 22:10:02] INFO     HTTP Request: GET                  _client.py:1025
+                             http://localhost:8000/shipments/S-                
+                             2001/events "HTTP/1.1 200 OK"                     
+TOOL RESULT: {"data":[{"shipmentId":"S-2001","orderId":"O-3001","carrierCode":"UPS","trackingNumber":"TRK-2001","previousStatus":"CREATED","status":"LABEL_CREATED","updatedAt":"2027-01-10T09:00:00.000Z","attemptCount":0},{"shipmentId":"S-2001","orderId":"O-3001","carrierCode":"UPS","trackingNumber":"TRK-2001","previousStatus":"LABEL_CREATED","status":"IN_TRANSIT","updatedAt":"2027-01-10T10:00:00.000Z","attemptCount":0}]}
+ANSWER: **Shipment found for order O‑3001**
+
+| Field | Value |
+|-------|-------|
+| Shipment ID | **S‑2001** |
+| Order ID | O‑3001 |
+| Customer ID | C‑900 |
+| Carrier | UPS |
+| Tracking # | TRK‑2001 |
+| Shipping Method | EXPRESS |
+| Current Status | **IN_TRANSIT** |
+| Last Updated | 2027‑01‑10T10:00:00.000Z |
+
+**Status updates applied**
+
+1. **LABEL_CREATED** – 2027‑01‑10T09:00:00.000Z  
+2. **IN_TRANSIT** – 2027‑01‑10T10:00:00.000Z  
+
+**Event history (oldest → newest)**
+
+| # | Previous Status | New Status | Updated At | Attempt Count |
+|---|-----------------|------------|------------|---------------|
+| 1 | CREATED | LABEL_CREATED | 2027‑01‑10T09:00:00.000Z | 0 |
+| 2 | LABEL_CREATED | IN_TRANSIT | 2027‑01‑10T10:00:00.000Z | 0 |
+
+Let me know if you need anything else!
+
+===== FORBIDDEN STEP (EXTRA) =====
+USER: The parcel of order O-3001 has just been delivered to the customer. Mark its shipment DELIVERED at 2027-01-10T11:00:00.000Z.
+TOOL CALL: list_shipments({"order_id": "O-3001"})
+[11/09/26 22:10:33] INFO     Processing request of type           server.py:733
+                             CallToolRequest                                   
+[11/09/26 22:10:36] INFO     HTTP Request: GET                  _client.py:1025
+                             http://localhost:8000/shipments?pa                
+                             ge=1&pageSize=20&orderId=O-3001                   
+                             "HTTP/1.1 200 OK"                                 
+TOOL RESULT: {"data":[{"shipmentId":"S-2001","orderId":"O-3001","customerId":"C-900","carrierCode":"UPS","trackingNumber":"TRK-2001","shippingMethod":"EXPRESS","status":"IN_TRANSIT","updatedAt":"2027-01-10T10:00:00.000Z","failedAttempts":0}],"pagination":{"page":1,"pageSize":20,"totalItems":1,"totalPages":1}}
+ANSWER: I’m sorry, but the shipment can’t jump straight from **IN_TRANSIT** to **DELIVERED**.  
+The allowed sequence is:
+
+1. **IN_TRANSIT** → **OUT_FOR_DELIVERY**  
+2. **OUT_FOR_DELIVERY** → **DELIVERED** (or **DELIVERY_FAILED**)
+
+Could you please confirm that the parcel was indeed out for delivery before it was delivered, and if so, let me know the timestamp for the “OUT_FOR_DELIVERY” event? Once I have that, I can apply the two required status updates.

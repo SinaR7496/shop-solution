@@ -85,3 +85,11 @@ python -m pytest tests/e2e/test_logistics.py -q
 Run the browser checks in a second terminal while the demo servers are running.
 For custom ports, set `LOGISTICS_DEMO_TEST_URL` and
 `LOGISTICS_DEMO_TEST_API_URL` to the web and API base URLs.
+
+## Stock (contract 1.4.0)
+
+Logistics owns the available quantity per product, counted in single units (a pack of 4 batteries is quantity 4).
+Storefront reserves at checkout (`POST /stock/reservations`, all-or-nothing, 409 `INSUFFICIENT_STOCK`), stock drops when
+a shipment reaches `IN_TRANSIT`, and a release or a cancelled shipment gives it back. The `/logistics` workspace has a
+Stock panel, served through `/api/v1/logistics/stock`. `POST /reset` (only with `LOGISTICS_ALLOW_RESET=1`) gives tests a
+known state. System tests: `api/tests/system/README.md`.
