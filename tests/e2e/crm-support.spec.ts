@@ -1,6 +1,5 @@
 import "dotenv/config";
 import { randomBytes, randomUUID } from "node:crypto";
-import { createServer } from "node:http";
 import {
   expect,
   test,
@@ -14,8 +13,6 @@ import { PrismaClient } from "../../src/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { crmTestDatabase, resetCrm } from "../../scripts/reset-crm.mjs";
 
-// This is native-session/PostgreSQL CRM evidence. The order owner below is
-// explicitly a proposal-shaped fixture, not the real Storefront implementation.
 const baseURL = "http://127.0.0.1:3110";
 const testDatabase = crmTestDatabase(
   process.env.CRM_TEST_DATABASE_URL,
@@ -23,21 +20,6 @@ const testDatabase = crmTestDatabase(
 );
 const db = new PrismaClient({
   adapter: new PrismaPg({ connectionString: testDatabase }),
-});
-
-type FixtureOrder = {
-  orderId: string;
-  customerId: string;
-  placedAt: string;
-  items: Record<string, unknown>[];
-  total: number;
-};
-const orders = new Map<string, FixtureOrder[]>();
-const owner = createServer((req, res) => {
-  const match = /^\/api\/v1\/customers\/([^/]+)\/orders$/.exec(req.url ?? "");
-  const data = match ? orders.get(decodeURIComponent(match[1])) : undefined;
-  res.writeHead(data ? 200 : 404, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(data ? { data } : { error: { code: "NOT_FOUND" } }));
 });
 
 type Account = {
@@ -50,6 +32,9 @@ type Account = {
 let customer: Account;
 let staff: Account;
 let unbound: Account;
+let customerOrderId: string;
+let staffOrderId: string;
+const catalogId = `crm-e2e-${randomUUID()}`;
 const createdUsers: string[] = [];
 const contexts: BrowserContext[] = [];
 const origin = { Origin: baseURL };
@@ -74,16 +59,6 @@ async function signUp(name: string, bindCustomer: boolean): Promise<Account> {
           data: { userId: user.id, displayName: name },
         })
       : undefined;
-    if (profile)
-      orders.set(profile.id, [
-        {
-          orderId: `owner-order-${profile.id}`,
-          customerId: profile.id,
-          placedAt: "2026-01-01T09:00:00.000Z",
-          items: [{ productId: "M1", quantity: 1 }],
-          total: 2500,
-        },
-      ]);
     return {
       userId: user.id,
       ...(profile ? { customerId: profile.id } : {}),
@@ -91,6 +66,89 @@ async function signUp(name: string, bindCustomer: boolean): Promise<Account> {
       email,
       password,
     };
+  } finally {
+    await api.dispose();
+  }
+}
+
+async function seedCatalog() {
+  await db.category.create({
+    data: { id: catalogId, slug: catalogId, name: "Support test products" },
+  });
+  await db.seller.create({
+    data: {
+      id: catalogId,
+      displayName: "Support test seller",
+      legalName: "Support test seller",
+      contactEmail: `${catalogId}@test.local`,
+      street: "Example Street 1",
+      postalCode: "94469",
+      city: "Deggendorf",
+      country: "DE",
+      status: "ACTIVE",
+    },
+  });
+  await db.product.create({
+    data: {
+      id: catalogId,
+      categoryId: catalogId,
+      name: "M1 Wireless Mouse",
+      description: "Test catalog item",
+      status: "ACTIVE",
+      variants: {
+        create: { id: catalogId, code: "default", label: "Default" },
+      },
+    },
+  });
+  await db.offer.create({
+    data: {
+      id: catalogId,
+      productId: catalogId,
+      sellerId: catalogId,
+      status: "ACTIVE",
+    },
+  });
+  await db.offerItem.create({
+    data: {
+      id: catalogId,
+      offerId: catalogId,
+      productId: catalogId,
+      productVariantId: catalogId,
+      priceMinor: 2500,
+      currency: "EUR",
+      inventory: { create: { onHand: 10 } },
+    },
+  });
+}
+
+async function checkout(account: Account): Promise<string> {
+  const api = await playwrightRequest.newContext({
+    baseURL,
+    storageState: account.state,
+  });
+  try {
+    const response = await api.post("/api/v1/storefront/orders", {
+      headers: origin,
+      data: {
+        items: [{ productId: catalogId, offerItemId: catalogId, quantity: 1 }],
+        shippingAddress: {
+          recipientName: "Support test buyer",
+          street: "Example Street 1",
+          postalCode: "94469",
+          city: "Deggendorf",
+          country: "DE",
+        },
+        shippingMethodCode: "STANDARD",
+        paymentMethod: "demo",
+      },
+    });
+    expect(response.status(), "Storefront must persist the order").toBe(201);
+    const { data } = await response.json();
+    expect(data).toMatchObject({
+      customerId: account.customerId,
+      persisted: true,
+    });
+    return data.orderId;
   } finally {
     await api.dispose();
   }
@@ -114,7 +172,7 @@ async function createQuestion(api: APIRequestContext, body: string) {
       headers: origin,
       data: {
         kind: "order_question",
-        orderId: orders.get(customer.customerId!)![0].orderId,
+        orderId: customerOrderId,
         body,
       },
     },
@@ -123,49 +181,33 @@ async function createQuestion(api: APIRequestContext, body: string) {
   return (await response.json()).data as { id: string; customerId: string };
 }
 
-async function seedHistory() {
+async function seedShipment() {
   const source = `/crm-native-e2e/${randomUUID()}`;
-  const orderId = orders.get(customer.customerId!)![0].orderId;
-  const sale = {
-    specversion: "1.0",
-    source,
-    id: "sale",
-    type: "order.placed",
-    time: "2026-01-01T09:00:00.000Z",
-    data: { orderId, customerId: customer.customerId!, items: [], total: 2500 },
-  };
   const shipment = {
     specversion: "1.0",
     source,
     id: "shipment",
     type: "shipment.dispatched",
-    time: "2026-01-01T09:05:00.000Z",
+    time: new Date().toISOString(),
     data: {
-      orderId,
+      orderId: customerOrderId,
       shipmentId: "fixture-shipment",
       carrier: "Fixture",
       trackingNumber: "fixture-tracking",
     },
   };
   await db.crmReceivedEvent.create({
-    data: { source, eventId: sale.id, event: sale },
-  });
-  await db.crmReceivedEvent.create({
     data: { source, eventId: shipment.id, event: shipment },
   });
   await expect(
     db.crmReceivedEvent.create({
-      data: { source, eventId: sale.id, event: sale },
+      data: { source, eventId: shipment.id, event: shipment },
     }),
   ).rejects.toMatchObject({ code: "P2002" });
-  expect(await db.crmReceivedEvent.count({ where: { source } })).toBe(2);
+  expect(await db.crmReceivedEvent.count({ where: { source } })).toBe(1);
 }
 
 test.beforeAll(async () => {
-  await new Promise<void>((resolve, reject) => {
-    owner.once("error", reject);
-    owner.listen(3111, "127.0.0.1", resolve);
-  });
   await db.$connect();
   customer = await signUp("CRM native Ada", true);
   staff = await signUp("CRM native staff", true);
@@ -173,6 +215,9 @@ test.beforeAll(async () => {
   await db.userRole.create({
     data: { userId: staff.userId, roleId: "crm_staff" },
   });
+  await seedCatalog();
+  customerOrderId = await checkout(customer);
+  staffOrderId = await checkout(staff);
 });
 
 test.beforeEach(async () => {
@@ -193,18 +238,38 @@ test.afterEach(async () => {
 test.afterAll(async () => {
   try {
     await resetCrm(testDatabase);
+    const customers = { userId: { in: createdUsers } };
+    const orders = await db.order.findMany({
+      where: { customer: customers },
+      select: { id: true },
+    });
+    const orderId = { in: orders.map((order) => order.id) };
+    const order = { id: orderId };
+    await db.payment.deleteMany({ where: { order } });
+    await db.orderDiscountAllocation.deleteMany({ where: { orderId } });
+    await db.orderDiscount.deleteMany({ where: { order } });
+    await db.orderLine.deleteMany({ where: { order } });
+    await db.orderAddress.deleteMany({ where: { order } });
+    await db.order.deleteMany({ where: order });
+    await db.cartItem.deleteMany({ where: { cart: { customer: customers } } });
+    await db.cart.deleteMany({ where: { customer: customers } });
+    await db.inventoryBalance.deleteMany({ where: { offerItemId: catalogId } });
+    await db.offerItem.deleteMany({ where: { id: catalogId } });
+    await db.offer.deleteMany({ where: { id: catalogId } });
+    await db.productVariant.deleteMany({ where: { id: catalogId } });
+    await db.product.deleteMany({ where: { id: catalogId } });
+    await db.seller.deleteMany({ where: { id: catalogId } });
+    await db.category.deleteMany({ where: { id: catalogId } });
     await db.customer.deleteMany({ where: { userId: { in: createdUsers } } });
     await db.user.deleteMany({ where: { id: { in: createdUsers } } });
   } finally {
     await db.$disconnect();
-    await new Promise<void>((resolve) => owner.close(() => resolve()));
   }
 });
 
 test("native customer question, staff reply and private notes survive owning-API reads", async ({
   browser,
 }, testInfo) => {
-  await seedHistory();
   const customerContext = await accountContext(browser, customer);
   const customerPage = await customerContext.newPage();
   const question = `Native CRM question ${randomUUID()}`;
@@ -215,8 +280,11 @@ test("native customer question, staff reply and private notes survive owning-API
     customerPage.getByRole("heading", { name: "Your support", exact: true }),
   ).toBeVisible();
   await customerPage
-    .getByLabel("Order reference")
-    .fill(orders.get(customer.customerId!)![0].orderId);
+    .getByRole("combobox", { name: "Order", exact: true })
+    .click();
+  const orderOptions = customerPage.getByRole("option");
+  await expect(orderOptions).toHaveCount(1);
+  await orderOptions.filter({ hasText: "M1 Wireless Mouse" }).click();
   await customerPage.getByLabel("Question or report").fill(question);
   await customerPage
     .getByRole("button", { name: "Save question or report" })
@@ -233,6 +301,7 @@ test("native customer question, staff reply and private notes survive owning-API
   expect(tickets).toHaveLength(1);
   expect(tickets[0]).toMatchObject({
     customerId: customer.customerId,
+    orderId: customerOrderId,
     body: question,
   });
   const ticketId = tickets[0].id as string;
@@ -240,6 +309,10 @@ test("native customer question, staff reply and private notes survive owning-API
   const staffContext = await accountContext(browser, staff);
   const staffPage = await staffContext.newPage();
   await staffPage.goto("/crm");
+  const queue = staffPage.getByRole("region", { name: "Unanswered messages" });
+  await expect(
+    queue.getByRole("link").filter({ hasText: question }),
+  ).toBeVisible();
   await staffPage.getByLabel("Customer name or ID").fill(customer.customerId!);
   await staffPage.getByRole("button", { name: "Find customer" }).click();
   await staffPage
@@ -261,6 +334,19 @@ test("native customer question, staff reply and private notes survive owning-API
   ).toBeVisible();
   await staffPage.reload();
   await expect(staffPage.getByText(reply, { exact: true })).toBeVisible();
+  await staffPage.goto("/crm");
+  await expect(
+    queue.getByRole("link").filter({ hasText: question }),
+  ).toHaveCount(0);
+  await staffPage.goto(`/crm/customers/${customer.customerId}`);
+  const staffHistory = staffPage.getByRole("region", {
+    name: "Customer history",
+  });
+  await expect(staffHistory.getByRole("listitem")).toHaveText([
+    /Order placed/,
+    new RegExp(question),
+    new RegExp(reply),
+  ]);
 
   const readReplies = await customerContext.request.get(
     `/api/v1/crm/tickets/${ticketId}/replies`,
@@ -274,9 +360,13 @@ test("native customer question, staff reply and private notes survive owning-API
   );
   expect(readHistory.status()).toBe(200);
   const history = (await readHistory.json()).data;
+  expect(history[0]).toMatchObject({
+    orderId: customerOrderId,
+    source: "/storefront/orders",
+    eventId: customerOrderId,
+  });
   expect(history.map((entry: { type: string }) => entry.type)).toEqual([
     "order.placed",
-    "shipment.dispatched",
     "ticket.created",
     "ticket.replied",
   ]);
@@ -379,7 +469,7 @@ test("native sessions enforce customer isolation, staff-only operations and same
           headers: { Origin: "https://attacker.test" },
           data: {
             kind: "order_question",
-            orderId: orders.get(customer.customerId!)![0].orderId,
+            orderId: customerOrderId,
             body: "Cross-origin write",
           },
         },
@@ -396,24 +486,10 @@ test("native sessions enforce customer isolation, staff-only operations and same
   expect(await db.crmCustomerNote.count()).toBe(0);
 });
 
-test("unknown orders and unverified purchase attempts fail visibly without partial records", async ({
+test("unknown orders, foreign orders and malformed attempt references are rejected", async ({
   browser,
 }) => {
   const context = await accountContext(browser, customer);
-  const page = await context.newPage();
-  await page.goto("/account/support");
-  await page.getByLabel("Order reference").fill("unknown-order");
-  await page.getByLabel("Question or report").fill("Please find my order.");
-  await page.getByRole("button", { name: "Save question or report" }).click();
-  await expect(
-    page
-      .getByRole("alert")
-      .filter({ hasText: "The requested record was not found." }),
-  ).toBeVisible();
-  await expect(page.getByLabel("Order reference")).toHaveValue("unknown-order");
-  await expect(page.getByLabel("Question or report")).toHaveValue(
-    "Please find my order.",
-  );
   const unknown = await context.request.post(
     `${customerPath(customer.customerId!)}/tickets`,
     {
@@ -432,7 +508,7 @@ test("unknown orders and unverified purchase attempts fail visibly without parti
       headers: origin,
       data: {
         kind: "order_question",
-        orderId: orders.get(staff.customerId!)![0].orderId,
+        orderId: staffOrderId,
         body: "Another customer's order",
       },
     },
@@ -444,21 +520,80 @@ test("unknown orders and unverified purchase attempts fail visibly without parti
       headers: origin,
       data: {
         kind: "failed_purchase",
-        attemptId: "unverified-attempt",
+        attemptId: "invalid reference",
         body: "Insufficient M1 stock",
       },
     },
   );
-  expect(failedAttempt.status()).toBe(503);
-  await page.getByLabel("Report type").selectOption("failed_purchase");
-  await page.getByLabel("Failed attempt reference").fill("unverified-attempt");
-  await page.getByRole("button", { name: "Save question or report" }).click();
-  await expect(
-    page.getByRole("alert").filter({
-      hasText: "Failed-purchase verification is not available yet.",
-    }),
-  ).toBeVisible();
+  expect(failedAttempt.status()).toBe(400);
   expect(await db.crmSupportTicket.count()).toBe(0);
+});
+
+test("Storefront links prefill the report and an unverified reference can be saved and answered", async ({
+  browser,
+  request,
+}) => {
+  const buyer = await accountContext(browser, customer);
+  const demo = await buyer.request.get(
+    "/api/v1/storefront/orders/failed-attempt",
+  );
+  expect(demo.status()).toBe(200);
+  const { data } = await demo.json();
+  const { supportUrl, attemptId } = data;
+  expect(supportUrl).toBe(
+    `/account/support?reportType=failed_purchase&attemptId=${attemptId}`,
+  );
+  const anonymous = await request.get(supportUrl, { maxRedirects: 0 });
+  expect(anonymous.status()).toBe(307);
+  const login = new URL(anonymous.headers().location, baseURL);
+  expect(login.pathname).toBe("/login");
+  expect(login.searchParams.get("next")).toBe(supportUrl);
+
+  const page = await buyer.newPage();
+  await page.goto(supportUrl);
+  await expect(page.getByLabel("Report type")).toHaveValue("failed_purchase");
+  await expect(page.getByLabel("Failed attempt reference")).toHaveValue(
+    attemptId,
+  );
+  const submit = page.getByRole("button", { name: "Save question or report" });
+  const question = "The checkout was rejected";
+  await page.getByLabel("Question or report").fill(question);
+  const foreign = await buyer.request.post(
+    `${customerPath(staff.customerId!)}/tickets`,
+    {
+      headers: origin,
+      data: { kind: "failed_purchase", attemptId, body: question },
+    },
+  );
+  expect(foreign.status()).toBe(403);
+  expect(await db.crmSupportTicket.count()).toBe(0);
+
+  await submit.click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Question saved." }),
+  ).toBeVisible();
+  const saved = await db.crmSupportTicket.findFirstOrThrow();
+  expect(saved).toMatchObject({
+    customerId: customer.customerId,
+    attemptId,
+    kind: "failed_purchase",
+    orderId: null,
+    body: question,
+  });
+
+  const staffContext = await accountContext(browser, staff);
+  const reply = "We checked your failed checkout.";
+  const response = await staffContext.request.post(
+    `/api/v1/crm/tickets/${saved.id}/replies`,
+    { headers: origin, data: { body: reply } },
+  );
+  expect(response.status()).toBe(201);
+  await page.goto("/account/support");
+  await expect(
+    page
+      .getByRole("region", { name: "Customer history" })
+      .getByText(reply, { exact: true }),
+  ).toBeVisible();
 });
 
 test("missing native customer binding is explicit and never provisions a profile", async ({
@@ -540,7 +675,7 @@ test("CRM reset twice preserves shared users, customers, roles and migration his
       )
     ).status(),
   ).toBe(201);
-  await seedHistory();
+  await seedShipment();
   const before = {
     users: await db.user.count(),
     customers: await db.customer.count(),

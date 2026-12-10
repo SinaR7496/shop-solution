@@ -11,10 +11,16 @@ import {
   submitSupportTicket,
 } from "../server/actions/support.actions";
 import type { SupportActionState } from "../server/actions/action-state";
+import {
+  SupportOrderPicker,
+  type SupportOrderOption,
+} from "./support-order-picker";
 
 const initial: SupportActionState = { succeeded: false, message: "" };
 const textAreaClass =
   "min-h-32 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const selectClass =
+  "min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 function FormFeedback({
   state,
@@ -36,9 +42,19 @@ function FormFeedback({
   ) : null;
 }
 
-export function SupportTicketForm({ customerId }: { customerId: string }) {
-  const [kind, setKind] = useState("order_question");
-  const [reference, setReference] = useState("");
+export function SupportTicketForm({
+  customerId,
+  orderOptions,
+  initialFailedAttempt,
+}: {
+  customerId: string;
+  orderOptions: SupportOrderOption[] | null;
+  initialFailedAttempt?: string;
+}) {
+  const [kind, setKind] = useState(
+    initialFailedAttempt === undefined ? "order_question" : "failed_purchase",
+  );
+  const [reference, setReference] = useState(initialFailedAttempt ?? "");
   const [body, setBody] = useState("");
   const [state, action, pending] = useActionState(
     async (previous: SupportActionState, form: FormData) => {
@@ -52,6 +68,7 @@ export function SupportTicketForm({ customerId }: { customerId: string }) {
     initial,
   );
   const invalid = Boolean(state.message && !state.succeeded);
+  const isOrderQuestion = kind === "order_question";
   return (
     <form action={action} className="space-y-4">
       <h2 className="text-xl font-semibold">New question or report</h2>
@@ -61,8 +78,11 @@ export function SupportTicketForm({ customerId }: { customerId: string }) {
           id="support-kind"
           name="kind"
           value={kind}
-          onChange={(event) => setKind(event.target.value)}
-          className="min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          onChange={(event) => {
+            setKind(event.target.value);
+            setReference("");
+          }}
+          className={selectClass}
         >
           <option value="order_question">Question about an order</option>
           <option value="failed_purchase">Failed purchase</option>
@@ -70,21 +90,38 @@ export function SupportTicketForm({ customerId }: { customerId: string }) {
       </div>
       <div className="space-y-2">
         <Label htmlFor="support-reference">
-          {kind === "order_question"
-            ? "Order reference"
-            : "Failed attempt reference"}
+          {isOrderQuestion ? "Order" : "Failed attempt reference"}
         </Label>
-        <Input
-          id="support-reference"
-          name="reference"
-          required
-          maxLength={200}
-          className="min-h-11"
-          value={reference}
-          onChange={(event) => setReference(event.target.value)}
-          aria-invalid={invalid}
-          aria-describedby={invalid ? "ticket-result" : undefined}
-        />
+        {isOrderQuestion ? (
+          <SupportOrderPicker
+            orders={orderOptions}
+            value={reference}
+            onChange={setReference}
+            invalid={invalid}
+          />
+        ) : (
+          <Input
+            id="support-reference"
+            name="reference"
+            required
+            maxLength={200}
+            className="min-h-11"
+            value={reference}
+            onChange={(event) => setReference(event.target.value)}
+            aria-invalid={invalid}
+            aria-describedby={invalid ? "ticket-result" : undefined}
+          />
+        )}
+        {isOrderQuestion && !orderOptions?.length && (
+          <p
+            id="support-order-status"
+            className="text-sm text-muted-foreground"
+          >
+            {orderOptions
+              ? "There are no orders to select."
+              : "Orders are unavailable right now. Reload to try again."}
+          </p>
+        )}
       </div>
       <div className="space-y-2">
         <Label htmlFor="support-body">Question or report</Label>
@@ -111,7 +148,11 @@ export function SupportTicketForm({ customerId }: { customerId: string }) {
           </Link>
         </p>
       )}
-      <Button className="min-h-11" type="submit" disabled={pending}>
+      <Button
+        className="min-h-11"
+        type="submit"
+        disabled={pending || (isOrderQuestion && !orderOptions?.length)}
+      >
         {pending ? "Saving…" : "Save question or report"}
       </Button>
     </form>

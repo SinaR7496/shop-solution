@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CrmActor } from "../server/support.auth";
 
 const state = vi.hoisted(() => ({
@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({
   replies: { findMany: vi.fn(), create: vi.fn() },
   notes: { findMany: vi.fn(), create: vi.fn() },
   events: { findMany: vi.fn() },
-  fetch: vi.fn(),
+  listOrders: vi.fn(),
 }));
 vi.mock("@/server/db", () => ({
   db: {
@@ -24,7 +24,12 @@ vi.mock("../server/support.auth", async (original) => ({
   ...(await original<typeof import("../server/support.auth")>()),
   resolveCrmActor: state.resolve,
 }));
+vi.mock("@/features/storefront/server", () => ({
+  listCustomerOrderSummaries: state.listOrders,
+}));
 const service = await import("../server/support.service");
+const { verifyFailedPurchaseAttempt } =
+  await import("../server/actions/verify-failed-purchase-attempt");
 const headers = new Headers();
 const ticketId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const replyId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -62,9 +67,9 @@ function orders(customerId = "customer-1") {
   };
 }
 beforeEach(() => {
+  vi.stubEnv("CRM_STOREFRONT_ATTEMPT_LOOKUP_URL", "");
+  vi.stubEnv("CRM_STOREFRONT_ATTEMPT_LOOKUP_TOKEN", "");
   vi.clearAllMocks();
-  vi.stubGlobal("fetch", state.fetch);
-  vi.stubEnv("CRM_STOREFRONT_API_URL", "http://storefront.test");
   state.resolve.mockResolvedValue(
     actor([
       "customers:read",
@@ -94,7 +99,11 @@ beforeEach(() => {
     createdAt: time,
   }));
   state.events.findMany.mockResolvedValue([]);
-  state.fetch.mockImplementation(async () => Response.json(orders()));
+  state.listOrders.mockResolvedValue(orders().data);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("CRM support services", () => {
@@ -110,6 +119,7 @@ describe("CRM support services", () => {
       ...question,
       createdAt: time.toISOString(),
     });
+    expect(state.listOrders).toHaveBeenCalledWith("customer-1");
     expect(state.tickets.create).toHaveBeenCalledWith({
       data: { customerId: "customer-1", ...question },
     });
@@ -179,47 +189,105 @@ describe("CRM support services", () => {
     expect(state.tickets.create).not.toHaveBeenCalled();
   });
   it("rejects an upstream order belonging to another customer", async () => {
-    state.fetch.mockResolvedValue(Response.json(orders("other")));
+    state.listOrders.mockResolvedValue(orders("other").data);
     await expect(
       service.createSupportTicket(headers, "customer-1", question),
     ).rejects.toMatchObject({ status: 502 });
     expect(state.tickets.create).not.toHaveBeenCalled();
   });
-  it("refuses failed-purchase references until an owner contract is available", async () => {
+  it("saves a well-formed failed-purchase reference with verification disabled", async () => {
+    const report = {
+      kind: "failed_purchase",
+      attemptId: "attempt-manual-123",
+      body: "Out of stock",
+    };
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    state.tickets.create.mockResolvedValue({
+      ...ticket,
+      ...report,
+      orderId: null,
+    });
     await expect(
-      service.createSupportTicket(headers, "customer-1", {
-        kind: "failed_purchase",
-        attemptId: "attempt-1",
-        body: "Out of stock",
-      }),
-    ).rejects.toMatchObject({ status: 503 });
-    expect(state.tickets.create).not.toHaveBeenCalled();
+      service.createSupportTicket(headers, "customer-1", report),
+    ).resolves.toMatchObject(report);
+    expect(state.tickets.create).toHaveBeenCalledWith({
+      data: { customerId: "customer-1", ...report },
+    });
+    expect(fetch).not.toHaveBeenCalled();
   });
+  it.each([
+    {
+      status: 404,
+      body: { error: { code: "ATTEMPT_NOT_FOUND" } },
+      expected: 404,
+    },
+    { status: 404, body: {}, expected: 503 },
+    { status: 503, body: {}, expected: 503 },
+    {
+      status: 200,
+      body: {
+        data: { attemptId: "attempt-1", customerId: "other", status: "failed" },
+      },
+      expected: 404,
+    },
+    {
+      status: 200,
+      body: {
+        data: {
+          attemptId: "another-attempt",
+          customerId: "customer-1",
+          status: "failed",
+        },
+      },
+      expected: 502,
+    },
+    {
+      status: 200,
+      body: {
+        data: {
+          attemptId: "attempt-1",
+          customerId: "customer-1",
+          status: "pending",
+        },
+      },
+      expected: 502,
+    },
+  ])(
+    "the planned Storefront lookup rejects an unconfirmed attempt with status $expected",
+    async ({ status, body, expected }) => {
+      const endpoint = "http://127.0.0.1:3111/failed-attempts";
+      vi.stubEnv("CRM_STOREFRONT_ATTEMPT_LOOKUP_URL", endpoint);
+      vi.stubEnv("CRM_STOREFRONT_ATTEMPT_LOOKUP_TOKEN", "test-token");
+      const fetch = vi.fn().mockResolvedValue(Response.json(body, { status }));
+      vi.stubGlobal("fetch", fetch);
+      await expect(
+        verifyFailedPurchaseAttempt("customer-1", "attempt-1"),
+      ).rejects.toMatchObject({ status: expected });
+      expect(fetch).toHaveBeenCalledWith(
+        new URL(`${endpoint}?customerId=customer-1&attemptId=attempt-1`),
+        expect.objectContaining({
+          headers: {
+            Accept: "application/json",
+            Authorization: "Bearer test-token",
+          },
+        }),
+      );
+    },
+  );
   it("reports owner outages instead of inventing orders", async () => {
-    state.fetch.mockRejectedValue(new Error("offline"));
+    state.listOrders.mockRejectedValue(new Error("offline"));
     await expect(
       service.createSupportTicket(headers, "customer-1", question),
     ).rejects.toMatchObject({ status: 503 });
     expect(state.tickets.create).not.toHaveBeenCalled();
   });
-  it("fails closed with no configured owner origin", async () => {
-    vi.stubEnv("CRM_STOREFRONT_API_URL", "");
-    await expect(
-      service.createSupportTicket(headers, "customer-1", question),
-    ).rejects.toMatchObject({ status: 503 });
-    expect(state.fetch).not.toHaveBeenCalled();
-  });
-  it("rejects duplicate owner IDs and unexpected statuses", async () => {
-    state.fetch.mockResolvedValue(
-      Response.json({ data: [...orders().data, ...orders().data] }),
-    );
+  it("rejects duplicate owner IDs", async () => {
+    state.listOrders.mockResolvedValue([...orders().data, ...orders().data]);
     await expect(
       service.createSupportTicket(headers, "customer-1", question),
     ).rejects.toMatchObject({ status: 502 });
-    state.fetch.mockResolvedValue(new Response(null, { status: 401 }));
-    await expect(
-      service.createSupportTicket(headers, "customer-1", question),
-    ).rejects.toMatchObject({ status: 502 });
+    expect(state.tickets.create).not.toHaveBeenCalled();
   });
   it("forbids reads of another customer's ticket or replies", async () => {
     state.resolve.mockResolvedValue(actor([], "someone-else"));
@@ -281,6 +349,16 @@ describe("CRM support services", () => {
         event: {
           ...envelope,
           id: "sale",
+          time: "2026-11-30T10:05:00.000Z",
+          type: "order.placed",
+          data: { ...orders().data[0], items: [], total: 100 },
+        },
+        receivedAt: time,
+      },
+      {
+        event: {
+          ...envelope,
+          id: "duplicate-sale",
           type: "order.placed",
           data: { ...orders().data[0], items: [], total: 100 },
         },
@@ -307,6 +385,11 @@ describe("CRM support services", () => {
       "ticket.created",
       "ticket.replied",
     ]);
+    expect(history[0]).toMatchObject({
+      source: "/test",
+      eventId: "sale",
+      occurredAt: time.toISOString(),
+    });
     expect(history.every((entry) => entry.customerId === "customer-1")).toBe(
       true,
     );

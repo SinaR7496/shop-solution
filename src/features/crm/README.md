@@ -5,7 +5,8 @@
 Team CRM owns support questions/tickets, staff replies, internal customer notes,
 received-event references and customer profile content. This shared-app port
 covers the CRM contribution to exercise steps h/i and the local support screens.
-Failed-purchase m/n remains blocked by the missing purchase-attempt owner contract.
+Failed-purchase reports and replies work with customer-supplied references.
+Storefront verification of these references is pending.
 This branch is an implementation for review, not a completed shared a-o story.
 
 [Integration acceptance criteria](docs/integration-spec.md) ·
@@ -58,7 +59,7 @@ See the machine-readable contract for exact fields and examples.
 
 ## Screens and setup
 
-- `/crm`: staff search of existing canonical customer profiles.
+- `/crm`: latest unanswered tickets for support staff, plus customer search.
 - `/crm/customers/<customerId>`: questions, chronological history and internal notes.
 - `/crm/tickets/<ticketId>`: question context, replies and staff reply form.
 - `/account/support`: own questions and answers, using the trusted session binding.
@@ -68,19 +69,29 @@ local database with `pnpm db:deploy`. Use the existing shared signup/login. Cust
 provisioning and staff assignment belong to Identity; do not grant roles through
 public signup. A missing binding is not silently provisioned by CRM.
 
-Set `CRM_STOREFRONT_API_URL` only to an explicitly configured order-owner API.
-The current adapter follows the existing CRM proposal:
-`GET /api/v1/customers/{customerId}/orders`, returning
-`{ data: [{ orderId, customerId, placedAt, items, total }] }`.
-[The proposed owner contract](api/storefront-proposal.yaml) is included for review.
-It is not a claim that Storefront publishes that operation. Native shared checkout
-is still UI-only; CRM does not read the Order table to bypass its missing service.
-No configured/valid owner response means a visible failure, never an invented order.
+CRM calls Storefront's server-only `listCustomerOrderSummaries` after checking
+customer access. Storefront returns up to 100 orders. CRM checks the order again
+when saving a question. The picker uses each purchased `offerItemId` to match
+the thumbnail in Marketplace's public catalog, with a placeholder for missing
+images. Storefront PR #74 and the restored Prisma CRM models are in the shared
+base. This change adds no tables or migrations.
 
-Failed-purchase creation always returns 503 until a real owner operation can
-verify the attempt and its customer. Logistics failed delivery attempts cannot
-serve as purchase attempts. Existing positive persistence tests using owner stubs
-must not be reported as shared m/n success.
+Storefront's `/account/support?reportType=failed_purchase&attemptId=ATTEMPT_ID`
+link selects **Failed purchase** and prefills the reference. The reference stays
+in the link when the customer needs to sign in first.
+
+CRM currently saves well-formed references without checking them in Storefront.
+When the lookup is ready, restore the call in `server/support-context.ts` and
+configure `CRM_STOREFRONT_ATTEMPT_LOOKUP_URL` (the complete endpoint URL) and
+`CRM_STOREFRONT_ATTEMPT_LOOKUP_TOKEN`.
+CRM sends a server-side `GET` with `customerId`, `attemptId` and a bearer token.
+A confirmed failure returns `200` with
+`{ data: { customerId, attemptId, status: "failed" } }`. An unknown or foreign
+reference returns `404` with `{ error: { code: "ATTEMPT_NOT_FOUND" } }`.
+Missing configuration or an unavailable lookup yields `503` from CRM.
+Storefront's current simulation route creates a link but cannot verify it.
+The CRM browser suite saves a report and reads back the staff reply with the
+lookup disabled.
 
 ## MCP
 
@@ -100,22 +111,28 @@ replies/notes reference canonical users. The new forward migration preserves
 all earlier migrations and existing commerce/auth data. This is a fresh port;
 no automatic migration of IDs or records from the separate CRM database occurs.
 
-History includes only supported sale/shipment events whose order belongs to the
-requested customer in the validated owner response. It sorts UTC timestamps then
-stable source/record IDs. Event source/ID is unique. Event ingestion/authentication
-with owners remains a handoff; no anonymous event writer is added by this port.
-Internal notes are separate and never enter that history.
+History combines Storefront order placement times, received shipment events for
+those orders, questions and replies. Each order appears once, including purchases
+without a sale event. Existing sale event references are retained when present.
+The history sorts UTC timestamps and then record IDs. Internal notes stay private.
 
-## Manual demo and submission
+## Local order-support demo
 
-Use the [submission and demo runbook](docs/submission-and-demo.md) for the three
-team deliverables, local test commands and the presentation sequence. With a
-separate migrated `CRM_TEST_DATABASE_URL` and an existing build, `pnpm demo:crm`
-starts the native shared app on3112 plus an explicitly labelled order fixture
-on3113. Generated login credentials are stored in a private local file and
-removed on Ctrl+C. Runtime CRM gains no provisioning or authentication bypass.
-Use a different database from automated checks. `pnpm demo:crm --smoke` verifies
-startup and native-session owning-API reads, then cleans up its own fixtures.
+Use a disposable PostgreSQL database with a public catalog item that has stock.
+Set `DATABASE_URL`, `BETTER_AUTH_URL` and `BETTER_AUTH_SECRET` locally.
+Run `pnpm db:deploy`, then `pnpm dev`. Use a customer and a staff account
+with the `crm_staff` role.
+
+1. Sign in as the customer and complete checkout with a catalog item. Confirm
+   the order appears in **My orders**.
+2. Open **Support**, select the order and save a question. If the catalog has
+   a photo for that variant, its thumbnail appears in the picker.
+3. In a separate browser profile, sign in as staff and open `/crm`.
+   Open the question in **Unanswered messages** and reply. Return to the queue
+   and check that the question is gone.
+4. Open the customer's CRM workspace and verify that the history lists the
+   purchase, question and reply in that order. Refresh the customer's support
+   page and check that the reply is visible.
 
 ## Tests and reset
 
@@ -129,15 +146,9 @@ pnpm build
 pnpm test:crm
 ```
 
-For PostgreSQL/native-session browser checks, create a separate disposable
-PostgreSQL database ending in `_test`, set `CRM_TEST_DATABASE_URL` privately, and
-apply the migrations to that database with
-`DATABASE_URL="$CRM_TEST_DATABASE_URL" pnpm db:deploy` for that command only, then
-run `pnpm test:crm:e2e`. The runner starts a separate
-CRM test server and explicit local order-owner fixture, then exercises actual
-Better Auth sign-in and CRM APIs/screens. Test-only accounts, bindings and role
-assignments are setup data, not a production provisioning mechanism. It does not
-establish compatibility with a real Storefront API or the complete ERP story.
+Run `CRM_TEST_DATABASE_URL=<migrated-disposable-test-database> pnpm test:crm:e2e`
+after a production build and Chromium setup. The suite uses real Storefront
+orders and native sessions. Use the instructions above for the manual demo.
 
 `pnpm test:crm:reset` clears only the four CRM tables in
 `CRM_TEST_DATABASE_URL`. It rejects development/non-test targets and never resets
@@ -145,5 +156,5 @@ shared users, customers, orders, roles or migration history. Coordinate other
 owners' resets separately. Do not run concurrent suites against this same database.
 
 Affected consumers/reviewers: Admin & Identity (binding, grants, canonical FKs),
-Storefront (customer support links, proposed order lookup), Logistics (event
+Storefront (customer support links, order lookup), Logistics (event
 handoff), shared schema maintainer and the two independent review groups.

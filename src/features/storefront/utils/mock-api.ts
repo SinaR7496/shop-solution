@@ -12,12 +12,12 @@ import {
   mockDiscountCodes,
   DiscountReasonCode,
 } from "@/features/storefront/data/discounts";
-import { mockShippingMethods } from "@/features/storefront/data/checkout";
 import {
   Address,
   CheckoutCartItem,
   CheckoutData,
   ConfirmedOrder,
+  LogisticsShippingMethodCode,
   NormalizedLogisticsAddress,
   ShippingMethod,
 } from "@/features/storefront/types/checkout";
@@ -174,31 +174,70 @@ export function normalizeAddressForLogistics(
   };
 }
 
+interface LogisticsShippingMethodOption {
+  code: LogisticsShippingMethodCode;
+  carrierCode: string;
+  name: string;
+  description: string;
+  estimatedDeliveryDays: {
+    min: number;
+    max: number;
+  };
+  price: {
+    amountMinor: number;
+    currency: string;
+  };
+}
+
+function formatEstimatedDeliveryDays(days: {
+  min: number;
+  max: number;
+}): string {
+  if (days.min === days.max) {
+    return `${days.min} business ${days.min === 1 ? "day" : "days"}`;
+  }
+  return `${days.min}–${days.max} business days`;
+}
+
 /**
- * Fetches available delivery options and real-time pricing from the Logistics API (`GET /shipping/methods`).
+ * Fetches available delivery options and pricing from the Logistics API
+ * (`GET /api/v1/logistics/shipping-methods`).
  * Rejects with `?simulate=shipping-error`; resolves to an empty list with `?simulate=shipping-empty`.
  */
 export async function fetchShippingMethods(
   destination?: ShippingDestination,
 ): Promise<ShippingMethod[]> {
-  await delay(500);
+  void destination;
   const scenario = simulatedScenario();
   if (scenario === "shipping-error")
     throw new Error("Shipping options unavailable from Logistics service");
   if (scenario === "shipping-empty") return [];
 
-  // In production, destination (country, postcode) is passed as query parameters to GET /shipping/methods
-  if (destination && process.env.NODE_ENV !== "production") {
-    console.log(
-      "[Logistics API] Dynamic delivery options query (GET /shipping/methods):",
-      {
-        country: getCountryIsoCode(destination.country),
-        postcode: destination.postcode,
-      },
-    );
+  const response = await fetch("/api/v1/logistics/shipping-methods", {
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new Error("Shipping options unavailable from Logistics service");
   }
 
-  return mockShippingMethods;
+  const payload = (await response.json()) as {
+    data?: LogisticsShippingMethodOption[];
+  };
+  if (!Array.isArray(payload.data)) {
+    throw new Error("Invalid shipping options response from Logistics service");
+  }
+
+  return payload.data.map((option) => ({
+    id: option.code,
+    code: option.code,
+    carrier: option.carrierCode,
+    label: option.name,
+    description: option.description,
+    price: roundMoney(option.price.amountMinor / 100),
+    estimatedDelivery: formatEstimatedDeliveryDays(
+      option.estimatedDeliveryDays,
+    ),
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -230,12 +269,32 @@ export async function calculateAccountingVat(
   };
 }
 
+/**
+ * Why an order was not placed:
+ * - `failed`: rejected (invalid data) or an unexpected answer
+ * - `unavailable`: the order service could not be reached
+ * - `items_unavailable`: an item in the cart is no longer sold (409); nothing was saved
+ * - `not_saved`: the server saved nothing because no cart item can be ordered
+ * - `sign_in`: the order needs a signed-in customer (or the session expired)
+ */
+export type OrderErrorKind =
+  "failed" | "unavailable" | "items_unavailable" | "not_saved" | "sign_in";
+
 export class OrderError extends Error {
-  constructor(public readonly kind: "failed" | "unavailable") {
+  constructor(
+    public readonly kind: OrderErrorKind,
+    public readonly attemptId?: string,
+  ) {
     super(
       kind === "unavailable"
         ? "Order service unavailable"
-        : "Order could not be placed",
+        : kind === "items_unavailable"
+          ? "Some cart items are no longer available"
+          : kind === "not_saved"
+            ? "Order was not saved"
+            : kind === "sign_in"
+              ? "Sign in to place this order"
+              : "Order could not be placed",
     );
   }
 }
@@ -375,13 +434,23 @@ export async function placeOrder(
   };
 }
 
+/**
+ * Places the order. A signed-in customer's order is saved through the
+ * Storefront order API (`POST /api/v1/storefront/orders`), which reads the
+ * Marketplace items and prices again and stores the order for the session's
+ * customer. Only a saved order resolves; anything else rejects with an
+ * `OrderError`, so the page never shows a confirmation for an order that does
+ * not exist.
+ *
+ * Guests: the order API saves orders for signed-in customers only
+ * (`Order.customerId` is required), so a guest is asked to sign in
+ * (`sign_in`) and nothing is simulated.
+ */
 export async function submitCheckoutOrder(
   checkoutData: CheckoutData,
   isAuthenticated: boolean,
 ): Promise<ConfirmedOrder> {
-  if (!isAuthenticated) {
-    return placeOrder(checkoutData);
-  }
+  if (!isAuthenticated) throw new OrderError("sign_in");
 
   const shippingMethodCode: "STANDARD" | "EXPRESS" =
     checkoutData.shippingMethodCode === "EXPRESS" ||
@@ -389,68 +458,92 @@ export async function submitCheckoutOrder(
       ? "EXPRESS"
       : "STANDARD";
 
-  const response = await fetch("/api/v1/storefront/orders", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      shippingAddress: {
-        recipientName: checkoutData.shippingAddress.fullName,
-        street:
-          `${checkoutData.shippingAddress.street} ${checkoutData.shippingAddress.houseNumber}`.trim(),
-        postalCode: checkoutData.shippingAddress.postcode,
-        city: checkoutData.shippingAddress.city,
-        country: getCountryIsoCode(checkoutData.shippingAddress.country),
-      },
-      shippingMethodCode,
-      paymentMethod: checkoutData.paymentMethod,
-      ...(checkoutData.discountCode
-        ? { discountCode: checkoutData.discountCode }
-        : {}),
-      discountMinor: Math.max(0, Math.round(checkoutData.discountAmount * 100)),
-      items: checkoutData.cartItems.map((item) => ({
-        productId: item.productId,
-        ...(item.offerItemId ? { offerItemId: item.offerItemId } : {}),
-        quantity: item.quantity,
-      })),
-    }),
-  });
-
-  if (response.status === 503) {
+  let response: Response;
+  try {
+    response = await fetch("/api/v1/storefront/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        shippingAddress: {
+          recipientName: checkoutData.shippingAddress.fullName,
+          street:
+            `${checkoutData.shippingAddress.street} ${checkoutData.shippingAddress.houseNumber}`.trim(),
+          postalCode: checkoutData.shippingAddress.postcode,
+          city: checkoutData.shippingAddress.city,
+          country: getCountryIsoCode(checkoutData.shippingAddress.country),
+        },
+        shippingMethodCode,
+        paymentMethod: checkoutData.paymentMethod,
+        ...(checkoutData.discountCode
+          ? { discountCode: checkoutData.discountCode }
+          : {}),
+        discountMinor: Math.max(
+          0,
+          Math.round(checkoutData.discountAmount * 100),
+        ),
+        items: checkoutData.cartItems.map((item) => ({
+          productId: item.productId,
+          ...(item.offerItemId ? { offerItemId: item.offerItemId } : {}),
+          quantity: item.quantity,
+        })),
+      }),
+    });
+  } catch {
     throw new OrderError("unavailable");
   }
 
-  if (response.status === 400) {
+  if (!response.ok) {
+    const errorPayload = (await response.json().catch(() => null)) as {
+      error?: { attemptId?: string };
+    } | null;
+    const attemptId = errorPayload?.error?.attemptId;
+
+    if (response.status === 401) throw new OrderError("sign_in", attemptId);
+    // A catalog item in the cart is no longer sold: nothing was saved.
+    if (response.status === 409)
+      throw new OrderError("items_unavailable", attemptId);
+    if (response.status >= 500) throw new OrderError("unavailable", attemptId);
+    throw new OrderError("failed", attemptId);
+  }
+
+  let payload: {
+    data?:
+      | {
+          persisted: true;
+          orderId: string;
+          customerId: string;
+          paymentReference: string;
+          placedAt: string;
+          grandTotalMinor: number;
+        }
+      | { persisted: false; reason: string };
+  };
+  try {
+    payload = await response.json();
+  } catch {
     throw new OrderError("failed");
   }
 
-  if (response.ok) {
-    const payload = (await response.json()) as {
-      data?:
-        | {
-            persisted: true;
-            orderId: string;
-            customerId: string;
-            paymentReference: string;
-            placedAt: string;
-            grandTotalMinor: number;
-          }
-        | { persisted: false; reason: string };
-    };
-
-    if (payload.data?.persisted) {
-      return {
-        ...checkoutData,
-        customerId: payload.data.customerId,
-        orderId: payload.data.orderId,
-        paymentReference: payload.data.paymentReference,
-        shippingMethodCode,
-        totalAmount: payload.data.grandTotalMinor / 100,
-        status: "confirmed",
-        paymentStatus: "pending",
-        createdAt: payload.data.placedAt,
-      };
-    }
+  const saved = payload.data;
+  if (!saved) throw new OrderError("failed");
+  if (saved.persisted === false) throw new OrderError("not_saved");
+  if (
+    saved.persisted !== true ||
+    typeof saved.orderId !== "string" ||
+    !saved.orderId
+  ) {
+    throw new OrderError("failed");
   }
 
-  return placeOrder(checkoutData);
+  return {
+    ...checkoutData,
+    customerId: saved.customerId,
+    orderId: saved.orderId,
+    paymentReference: saved.paymentReference,
+    shippingMethodCode,
+    totalAmount: saved.grandTotalMinor / 100,
+    status: "confirmed",
+    paymentStatus: "pending",
+    createdAt: saved.placedAt,
+  };
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { placeOrderSchema } from "../../schemas/order.schema";
 import {
@@ -7,6 +8,10 @@ import {
 } from "../services/order-service";
 
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
+
+function nextAttemptId(): string {
+  return `attempt-${randomUUID().slice(0, 8)}`;
+}
 
 function mapOrderServiceError(
   result: Exclude<PlaceOrderServiceResult, { kind: "ok" }>,
@@ -27,6 +32,7 @@ function mapOrderServiceError(
       error: {
         code: "SERVICE_UNAVAILABLE",
         message: "Order persistence is temporarily unavailable.",
+        attemptId: nextAttemptId(),
       },
     },
     { status: 503, headers: NO_STORE_HEADERS },
@@ -68,6 +74,22 @@ export async function placeOrderHandler(
   const result = await placeCustomerOrder(request.headers, parsed.data);
   if (result.kind !== "ok") {
     return mapOrderServiceError(result);
+  }
+
+  if (!result.order.persisted && result.order.reason === "items_unavailable") {
+    return NextResponse.json(
+      {
+        error: {
+          code: "ITEMS_UNAVAILABLE",
+          message:
+            "Some items in your cart are no longer available or cannot be ordered. Nothing was ordered.",
+          attemptId: nextAttemptId(),
+          unavailableOfferItemIds: result.order.unavailableOfferItemIds,
+          unavailableProductIds: result.order.unavailableProductIds,
+        },
+      },
+      { status: 409, headers: NO_STORE_HEADERS },
+    );
   }
 
   const status = result.order.persisted ? 201 : 200;

@@ -10,7 +10,8 @@
  *
  * Data sources (mock until the backend is connected):
  *   - Banners:  src/data/banners  (Marketing → banners[])
- *   - Products: src/data/products (Marketplace → GET /products)
+ *   - Products: Marketplace's public catalog (`searchCatalog`), so every
+ *     product shown can be ordered
  *   - Categories: src/services/categories (Marketplace stand-in: catalogue categories)
  */
 
@@ -22,7 +23,6 @@ import HeroBanner from "@/features/storefront/components/HeroBanner";
 import PromoCards from "@/features/storefront/components/PromoCards";
 import CircularCategoryNav from "@/features/storefront/components/CircularCategoryNav";
 import { mockCampaignBanners } from "@/features/storefront/data/banners";
-import { getProductById } from "@/features/storefront/data/products";
 import { ROUTES } from "@/features/storefront/utils/routes";
 import { loadCategories } from "@/features/storefront/server/services/categories";
 import {
@@ -30,27 +30,32 @@ import {
   loadPromoCards,
 } from "@/features/storefront/server/services/banners";
 import { loadShortcutPreviews } from "@/features/storefront/server/services/categoryShortcuts";
-import { Product } from "@/features/storefront/types/product";
+import { searchCatalog } from "@/features/storefront/server/services/catalog-search";
 
 export const metadata: Metadata = {
   title: "ERP Storefront",
   description: "Browse products from the ERP Storefront.",
 };
 
-// Products highlighted on the homepage
-const POPULAR_PRODUCT_IDS = ["P-4", "P-1", "P-3", "P-9"];
+/** Marketplace listings change; rebuild the cached page at most every minute. */
+export const revalidate = 60;
+
+/** How many Marketplace listings the homepage highlights */
+const POPULAR_PRODUCT_COUNT = 4;
 
 export default async function HomePage() {
-  const [categories, heroBanner, promoCards, shortcutPreviews] =
+  const [categories, heroBanner, promoCards, shortcutPreviews, catalog] =
     await Promise.all([
       loadCategories(),
       loadHeroBanner(),
       loadPromoCards(),
       loadShortcutPreviews(),
+      searchCatalog(""),
     ]);
-  const popularProducts = POPULAR_PRODUCT_IDS.map(getProductById).filter(
-    (product): product is Product => product !== undefined,
-  );
+  const popularProducts =
+    catalog.status === "ok"
+      ? catalog.items.slice(0, POPULAR_PRODUCT_COUNT)
+      : [];
 
   return (
     <>
@@ -132,13 +137,22 @@ export default async function HomePage() {
             </Link>
           </div>
 
-          <ul className="product-grid">
-            {popularProducts.map((product) => (
-              <li key={product.productId}>
-                <ProductCard product={product} />
-              </li>
-            ))}
-          </ul>
+          {popularProducts.length > 0 ? (
+            <ul className="product-grid">
+              {popularProducts.map((product) => (
+                <li key={product.offerId}>
+                  <ProductCard product={product} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p
+              className="card p-6 text-sm"
+              style={{ color: "var(--color-text-muted)" }}
+            >
+              No products available at the moment.
+            </p>
+          )}
         </section>
       </div>
     </>

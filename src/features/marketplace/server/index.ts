@@ -36,3 +36,9 @@ export { MarketplaceError } from "./errors";
 export { marketplaceRoutes } from "./api-handlers";
 export { createOffer } from "./actions/create-offer";
 export { signProductPhoto } from "./upload-proof";
+
+// Developer docs at /docs/marketplace.
+export { DocsLayout } from "../components/docs/docs-layout";
+export { DocsContent } from "../components/docs/docs-content";
+export { docPages } from "../docs/navigation";
+export { openApiJsonResponse, openApiYamlResponse } from "./docs";

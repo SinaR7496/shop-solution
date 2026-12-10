@@ -9,11 +9,14 @@
  *   3. Review & Purchase (with discount code validation)
  *   4. Confirmation
  *
- * Items and totals come from the browser cart (src/lib/cart-store).
- * Calls to other modules are simulated in src/lib/mock-api:
+ * Items and totals come from the browser cart (src/lib/cart-store); the
+ * prices and stock of Marketplace items are read again before checkout.
+ * A signed-in customer's order is saved by the Storefront order API
+ * (`submitCheckoutOrder`); the confirmation appears only for a saved order.
+ * Guests are asked to sign in: orders are saved for signed-in customers only.
+ * Still simulated in src/lib/mock-api:
  *   - Logistics  → fetchShippingMethods
  *   - Marketing  → validateDiscountCode (inside DiscountCodeBox)
- *   - Accounting → placeOrder
  *
  * Styled with tokens.css and the shared classes in globals.css (DESIGN.md).
  */
@@ -21,11 +24,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { isUnoptimizedImage } from "@/features/storefront/utils/image-src";
 import DiscountCodeBox from "@/features/storefront/components/DiscountCodeBox";
 import {
   mockDefaultShippingAddress,
   mockDefaultBillingAddress,
-  mockLoggedInCustomer,
   mockSavedPaymentMethods,
 } from "@/features/storefront/data/checkout";
 import {
@@ -37,7 +40,9 @@ import {
 } from "@/features/storefront/types/checkout";
 import {
   CartSummary,
+  cartItemProblem,
   clearCart,
+  useCartCatalogRefresh,
   useCartSummary,
 } from "@/features/storefront/utils/cart-store";
 import {
@@ -55,7 +60,12 @@ import {
   VAT_PERCENT_LABEL,
   formatCurrency,
 } from "@/features/storefront/utils/pricing";
-import { ROUTES, loginWithReturn } from "@/features/storefront/utils/routes";
+import {
+  ROUTES,
+  loginWithReturn,
+  orderUrl,
+  supportWithAttempt,
+} from "@/features/storefront/utils/routes";
 import {
   COUNTRIES,
   DEFAULT_COUNTRY,
@@ -220,11 +230,9 @@ function ProgressBar({ currentStep }: { currentStep: Step }) {
 // ---------------------------------------------------------------------------
 // Sub-component: Checkout Gate (unauthenticated users)
 // ---------------------------------------------------------------------------
-function CheckoutGate({
-  onContinueAsGuest,
-}: {
-  onContinueAsGuest: () => void;
-}) {
+// Orders are saved for signed-in customers only (Order.customerId is
+// required), so checkout asks guests to sign in or create an account.
+function CheckoutGate() {
   return (
     <div className="card p-8 flex flex-col items-center gap-5 text-center max-w-lg mx-auto">
       <div
@@ -243,13 +251,14 @@ function CheckoutGate({
           className="text-xl font-bold mb-1"
           style={{ color: "var(--color-text-main)" }}
         >
-          How would you like to check out?
+          Sign in to check out
         </h2>
         <p
           className="text-sm max-w-sm"
           style={{ color: "var(--color-text-muted)" }}
         >
-          Sign in to use your saved addresses, or continue as a guest.
+          Your order is saved to your account, so you can follow it under My
+          orders.
         </p>
       </div>
 
@@ -260,13 +269,6 @@ function CheckoutGate({
         >
           Log in to your account
         </Link>
-        <button
-          type="button"
-          onClick={onContinueAsGuest}
-          className="btn btn-secondary w-full"
-        >
-          Continue as guest
-        </button>
       </div>
 
       <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
@@ -763,13 +765,16 @@ function OrderItems({ items }: { items: CheckoutCartItem[] }) {
               border: "1px solid var(--color-frame)",
             }}
           >
-            <Image
-              src={item.thumbnailUrl}
-              alt=""
-              fill
-              sizes="56px"
-              className="object-cover"
-            />
+            {item.thumbnailUrl && (
+              <Image
+                src={item.thumbnailUrl}
+                alt=""
+                fill
+                sizes="56px"
+                className="object-cover"
+                unoptimized={isUnoptimizedImage(item.thumbnailUrl)}
+              />
+            )}
           </div>
           <div className="flex-1 text-left" style={{ minWidth: 0 }}>
             <p
@@ -1277,6 +1282,23 @@ function StepShipping({
 // ---------------------------------------------------------------------------
 // Sub-component: Step 3 — Review & Purchase
 // ---------------------------------------------------------------------------
+/** What the customer reads when an order was not placed. */
+function orderErrorMessage(error: unknown): string {
+  const kind = error instanceof OrderError ? error.kind : "failed";
+  switch (kind) {
+    case "unavailable":
+      return "Your order was not placed: the order service is unavailable right now. Please try again later.";
+    case "items_unavailable":
+      return "Your order was not placed: some items in your cart are no longer available. Please check your cart; nothing was ordered.";
+    case "not_saved":
+      return "Your order was not placed: none of the items in your cart are sold in the shop right now. Please review your cart.";
+    case "sign_in":
+      return "Your order was not placed: please sign in again and retry.";
+    default:
+      return "Your order was not placed. Please check your details and try again.";
+  }
+}
+
 function StepReview({
   summary,
   shippingAddress,
@@ -1308,6 +1330,12 @@ function StepReview({
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const [failedAttemptId, setFailedAttemptId] = useState<string | null>(null);
+  // Items that cannot be ordered as they are (sold out, fewer left, gone)
+  const blockedItems = summary.items.filter((item) => cartItemProblem(item));
+  // The order API saves orders for signed-in customers only
+  const needsSignIn = !isLoggedIn;
+  const canBuy = blockedItems.length === 0 && !needsSignIn;
   const [cardErrors, setCardErrors] = useState<
     Partial<Record<keyof CreditCardDetails, string>>
   >({});
@@ -1321,7 +1349,7 @@ function StepReview({
   };
 
   const handleBuyNowClick = async () => {
-    if (isSubmitting) return;
+    if (isSubmitting || !canBuy) return;
 
     // Validate credit card if entering a new card (guest or logged-in choosing 'new')
     if (selectedPaymentId === "new") {
@@ -1334,15 +1362,20 @@ function StepReview({
 
     setIsSubmitting(true);
     setOrderError(null);
+    setFailedAttemptId(null);
     try {
       await onPlaceOrder(); // on success the page moves on to the confirmation step
     } catch (error) {
       // Stay on this step; address, shipping and cart data are untouched (ui-spec §5)
-      setOrderError(
-        error instanceof OrderError && error.kind === "unavailable"
-          ? "Order service is currently unavailable. Please try again later."
-          : "We could not place your order. Please try again.",
-      );
+      const attemptId =
+        error instanceof OrderError && error.attemptId
+          ? error.attemptId
+          : typeof crypto !== "undefined" &&
+              typeof crypto.randomUUID === "function"
+            ? `attempt-${crypto.randomUUID().slice(0, 8)}`
+            : `attempt-${Date.now().toString(36)}`;
+      setFailedAttemptId(attemptId);
+      setOrderError(orderErrorMessage(error));
       setIsSubmitting(false);
     }
   };
@@ -1489,17 +1522,69 @@ function StepReview({
             style={{ borderColor: "var(--color-frame)" }}
           >
             <div role="alert">
-              {orderError && (
-                <p
-                  className="p-4 text-sm font-medium"
+              {(blockedItems.length > 0 || needsSignIn) && (
+                <div
+                  className="p-4 text-sm font-medium mb-3"
                   style={{
                     background: "var(--color-error-subtle)",
                     color: "var(--color-error)",
                     borderRadius: "var(--radius)",
                   }}
                 >
-                  ⚠ {orderError}
-                </p>
+                  {needsSignIn ? (
+                    <p>
+                      Sign in to place this order. Orders are saved to your
+                      account so you can follow them under My orders.{" "}
+                      <Link
+                        href={loginWithReturn(ROUTES.checkout)}
+                        className="underline"
+                      >
+                        Sign in
+                      </Link>
+                    </p>
+                  ) : (
+                    <>
+                      <p>
+                        Some items can&apos;t be ordered right now. Update your
+                        cart to continue:
+                      </p>
+                      <ul className="list-disc pl-5 mt-1">
+                        {blockedItems.map((item) => (
+                          <li key={item.itemId}>
+                            {item.productName}: {cartItemProblem(item)}
+                          </li>
+                        ))}
+                      </ul>
+                      <Link href={ROUTES.cart} className="underline">
+                        Go to cart
+                      </Link>
+                    </>
+                  )}
+                </div>
+              )}
+              {orderError && (
+                <div
+                  className="p-4 text-sm font-medium flex flex-col gap-2"
+                  style={{
+                    background: "var(--color-error-subtle)",
+                    color: "var(--color-error)",
+                    borderRadius: "var(--radius)",
+                  }}
+                >
+                  <p>⚠ {orderError}</p>
+                  {failedAttemptId && (
+                    <p className="text-xs font-normal">
+                      Need help?{" "}
+                      <Link
+                        href={supportWithAttempt(failedAttemptId)}
+                        className="underline font-medium"
+                      >
+                        Contact support
+                      </Link>{" "}
+                      (ref: {failedAttemptId})
+                    </p>
+                  )}
+                </div>
               )}
             </div>
 
@@ -1507,7 +1592,7 @@ function StepReview({
               <button
                 type="button"
                 onClick={handleBuyNowClick}
-                disabled={isSubmitting}
+                disabled={isSubmitting || !canBuy}
                 className="btn btn-primary w-full py-3 text-base font-bold"
               >
                 {isSubmitting ? "Placing order…" : "Buy now"}
@@ -1707,11 +1792,17 @@ function StepConfirmation({
         >
           Continue shopping
         </Link>
-        {!isGuest && (
-          <Link href={ROUTES.account} className="btn btn-primary">
-            Your account
-          </Link>
-        )}
+        {!isGuest &&
+          (order.paymentStatus === "pending" ? (
+            // Saved in the shop (signed-in checkout): open the order itself
+            <Link href={orderUrl(order.orderId)} className="btn btn-primary">
+              View your order
+            </Link>
+          ) : (
+            <Link href={ROUTES.account} className="btn btn-primary">
+              Your account
+            </Link>
+          ))}
       </div>
 
       {isGuest && (
@@ -1751,10 +1842,9 @@ export default function CheckoutPage() {
   // TODO: replace the mock session with Admin & Identity `isAuthenticated`.
   const { data: session, isPending } = authClient.useSession();
   const isLoggedIn = isPending ? null : Boolean(session?.user);
-  const [continuedAsGuest, setContinuedAsGuest] = useState(false);
   const isGuestMode = !isLoggedIn;
-  // Unauthenticated customers see the gate until they choose "Continue as guest"
-  const showGate = isLoggedIn === false && !continuedAsGuest;
+  // Unauthenticated customers see the sign-in gate (orders need an account)
+  const showGate = isLoggedIn === false;
 
   // Address form state: starts empty until a saved CRM address is loaded
   const [shippingAddress, setShippingAddress] =
@@ -1832,17 +1922,6 @@ export default function CheckoutPage() {
     });
   }, []);
 
-  const handleContinueAsGuest = () => {
-    const defaultCountry = inferCountryFromBrowser();
-    setShippingAddress(createEmptyAddress(defaultCountry));
-    setBillingAddress(createEmptyAddress(defaultCountry));
-    setBillingSameAsShipping(true);
-    setGuestEmail("");
-    setSelectedPaymentId("new");
-    setStep(1);
-    setContinuedAsGuest(true);
-  };
-
   const loadShippingMethods = (country?: string, postcode?: string) => {
     setShippingLoad({ status: "loading" });
     fetchShippingMethods({ country, postcode })
@@ -1894,7 +1973,8 @@ export default function CheckoutPage() {
 
     const order = await submitCheckoutOrder(
       {
-        customerId: isGuestMode ? null : mockLoggedInCustomer.customerId,
+        // The server takes the customer from the session; never a sample ID
+        customerId: null,
         guestEmail: isGuestMode ? guestEmail.trim() : null,
         shippingAddress,
         billingAddress: billingSameAsShipping
@@ -1915,7 +1995,8 @@ export default function CheckoutPage() {
 
     setConfirmation({
       order,
-      email: isGuestMode ? guestEmail.trim() : mockLoggedInCustomer.email,
+      // The signed-in customer's own email (not the sample customer's)
+      email: isGuestMode ? guestEmail.trim() : (session?.user?.email ?? ""),
       discountCode: isPromotion
         ? summary.discount?.promotion?.name || "Promotion"
         : appliedCode,
@@ -1927,9 +2008,8 @@ export default function CheckoutPage() {
     // Notify Marketing of order placement (records redemption if discount applied; omitted if automatic promotion won, MAR-21)
     recordOrderPlacedEvent({
       orderId: order.orderId,
-      customerId:
-        order.customerId ??
-        (isGuestMode ? null : mockLoggedInCustomer.customerId),
+      // Saved orders carry the real customer ID; preview orders have none
+      customerId: order.customerId ?? null,
       guestEmail: isGuestMode ? guestEmail.trim() : null,
       items: summary.items,
       total: summary.total,
@@ -1949,7 +2029,10 @@ export default function CheckoutPage() {
     }
   }, [confirmation]);
 
-  const isLoading = isLoggedIn === null || summary === null;
+  // Marketplace items: current name, price and stock before showing totals
+  const catalogStatus = useCartCatalogRefresh();
+  const isLoading =
+    isLoggedIn === null || summary === null || catalogStatus === "checking";
   const isCartEmpty = summary !== null && summary.items.length === 0;
 
   return (
@@ -1990,7 +2073,7 @@ export default function CheckoutPage() {
           <ProgressBar currentStep={step} />
 
           {showGate ? (
-            <CheckoutGate onContinueAsGuest={handleContinueAsGuest} />
+            <CheckoutGate />
           ) : (
             <>
               {step === 1 && (

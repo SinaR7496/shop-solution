@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { AccountNav } from "@/features/admin-identity";
+import { listDiscoveryOffers } from "@/features/marketplace/server";
 import { ProjectHeader } from "@/shared/components/project-header";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
@@ -16,6 +17,9 @@ import {
   CardTitle,
 } from "@/shared/components/ui/card";
 import { resolveCrmActor, requireCrmPermission } from "../server/support.auth";
+import { listUnansweredTickets } from "../server/actions/list-unanswered-tickets";
+import { listSupportOrders } from "../server/support-context";
+import { supportExternalIdSchema } from "../schemas/support.schema";
 import { SupportError } from "../server/support.error";
 import {
   getCrmCustomer,
@@ -31,6 +35,7 @@ import {
   SupportReplyForm,
   SupportTicketForm,
 } from "./support-forms";
+import type { SupportOrderOption } from "./support-order-picker";
 
 function PageFrame({ children }: { children: React.ReactNode }) {
   return (
@@ -67,14 +72,38 @@ function formatTime(value: string) {
   return `${new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(value))} UTC`;
 }
 
+async function orderThumbnails(offerItemIds: Set<string>) {
+  const thumbnails = new Map<string, string>();
+  if (!offerItemIds.size) return thumbnails;
+
+  // Storefront returns the purchased variant ID. Match it against the public catalog.
+  const offers = await listDiscoveryOffers("public").catch(() => []);
+  for (const offer of offers) {
+    for (const item of offer.items) {
+      if (!offerItemIds.has(item.offerItemId)) continue;
+      const url = item.images[0]?.imageUrl;
+      if (
+        url &&
+        !url.includes("\\") &&
+        /^(?:https:\/\/[^/]|\/(?!\/))/.test(url)
+      ) {
+        thumbnails.set(item.offerItemId, url);
+      }
+    }
+  }
+  return thumbnails;
+}
+
 export async function CrmCustomerSearch({ query }: { query?: string }) {
   let customers;
+  let unanswered;
   try {
     const requestHeaders = new Headers(await headers());
-    requireCrmPermission(
-      await resolveCrmActor(requestHeaders),
-      "customers:read",
-    );
+    const actor = await resolveCrmActor(requestHeaders);
+    requireCrmPermission(actor, "customers:read");
+    unanswered = actor.permissions.has("tickets:read")
+      ? await listUnansweredTickets(requestHeaders)
+      : null;
     customers = query
       ? await searchCrmCustomers(requestHeaders, { q: query })
       : [];
@@ -90,11 +119,52 @@ export async function CrmCustomerSearch({ query }: { query?: string }) {
     <PageFrame>
       <div className="space-y-2">
         <h1 className="text-3xl font-semibold">Customer support</h1>
-        <p className="text-muted-foreground">
-          Find an existing customer to manage questions, replies and internal
-          notes.
-        </p>
       </div>
+      {unanswered && (
+        <section aria-labelledby="unanswered-tickets" className="space-y-3">
+          <h2 id="unanswered-tickets" className="text-xl font-semibold">
+            Unanswered messages
+          </h2>
+          <Card className="overflow-hidden">
+            {unanswered.length ? (
+              <ul className="divide-y">
+                {unanswered.map((ticket) => (
+                  <li key={ticket.id}>
+                    <Link
+                      href={`/crm/tickets/${ticket.id}`}
+                      className="block space-y-1 px-5 py-4 hover:bg-accent focus-visible:outline-offset-[-3px]"
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+                        <span className="font-semibold">
+                          {ticket.customer.displayName ?? "Unnamed customer"}
+                        </span>
+                        <time
+                          dateTime={ticket.createdAt.toISOString()}
+                          className="text-xs text-muted-foreground"
+                        >
+                          {formatTime(ticket.createdAt.toISOString())}
+                        </time>
+                      </div>
+                      <p className="line-clamp-2 break-words text-sm text-muted-foreground">
+                        {ticket.body}
+                      </p>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-5 py-4 text-sm text-muted-foreground">
+                No unanswered messages.
+              </p>
+            )}
+          </Card>
+          {unanswered.length === 20 && (
+            <p className="text-sm text-muted-foreground">
+              Showing the 20 most recent unanswered messages.
+            </p>
+          )}
+        </section>
+      )}
       <Card>
         <CardContent className="pt-6">
           <form
@@ -109,6 +179,7 @@ export async function CrmCustomerSearch({ query }: { query?: string }) {
                 defaultValue={query}
                 required
                 maxLength={200}
+                autoComplete="off"
                 className="min-h-11"
               />
             </div>
@@ -253,9 +324,11 @@ async function InternalNotes({
 async function CustomerWorkspace({
   customerId,
   own,
+  initialFailedAttempt,
 }: {
   customerId: string;
   own: boolean;
+  initialFailedAttempt?: string;
 }) {
   const requestHeaders = new Headers(await headers());
   const actor = await resolveCrmActor(requestHeaders);
@@ -263,6 +336,35 @@ async function CustomerWorkspace({
   const tickets = await listCustomerTickets(requestHeaders, customerId, {});
   const canWrite =
     actor.customerId === customerId || actor.permissions.has("tickets:write");
+  let orderOptions: SupportOrderOption[] | null = null;
+  if (canWrite) {
+    try {
+      const orders = await listSupportOrders(customerId);
+      const thumbnails = await orderThumbnails(
+        new Set(
+          orders.flatMap((order) =>
+            order.items.slice(0, 4).map((item) => item.offerItemId),
+          ),
+        ),
+      );
+      orderOptions = orders.map((order) => {
+        const items = order.items.slice(0, 4);
+        const firstName = items[0]?.productName;
+        return {
+          id: order.orderId,
+          date: formatTime(order.placedAt),
+          title: firstName
+            ? `${firstName}${items.length > 1 ? ", …" : ""}`
+            : undefined,
+          thumbnails: items.map(
+            (item) => thumbnails.get(item.offerItemId) ?? null,
+          ),
+        };
+      });
+    } catch (error) {
+      if (!(error instanceof SupportError)) throw error;
+    }
+  }
   return (
     <>
       {!own && (
@@ -318,7 +420,12 @@ async function CustomerWorkspace({
           {canWrite && (
             <Card>
               <CardContent className="pt-6">
-                <SupportTicketForm customerId={customerId} />
+                <SupportTicketForm
+                  key={initialFailedAttempt}
+                  customerId={customerId}
+                  orderOptions={orderOptions}
+                  initialFailedAttempt={initialFailedAttempt}
+                />
               </CardContent>
             </Card>
           )}
@@ -362,12 +469,31 @@ export async function CrmCustomerWorkspace({
   return <PageFrame>{workspace}</PageFrame>;
 }
 
-export async function OwnSupportWorkspace() {
+export async function OwnSupportWorkspace({
+  reportType,
+  attemptId,
+}: {
+  reportType?: string | string[];
+  attemptId?: string | string[];
+} = {}) {
+  const attempt = supportExternalIdSchema.safeParse(attemptId);
+  const failedPurchase =
+    reportType === "failed_purchase" ||
+    (reportType === undefined && attempt.success);
+  const initialFailedAttempt = failedPurchase
+    ? (attempt.data ?? "")
+    : undefined;
+  let returnPath = "/account/support";
+  if (failedPurchase) {
+    const query = new URLSearchParams({ reportType: "failed_purchase" });
+    if (attempt.success) query.set("attemptId", attempt.data);
+    returnPath += `?${query}`;
+  }
   let actor;
   try {
     actor = await resolveCrmActor(new Headers(await headers()));
   } catch (error) {
-    return <PageFrame>{pageFailure(error, "/account/support")}</PageFrame>;
+    return <PageFrame>{pageFailure(error, returnPath)}</PageFrame>;
   }
   if (!actor.customerId) {
     return (
@@ -385,9 +511,10 @@ export async function OwnSupportWorkspace() {
     workspace = await CustomerWorkspace({
       customerId: actor.customerId,
       own: true,
+      initialFailedAttempt,
     });
   } catch (error) {
-    workspace = pageFailure(error, "/account/support");
+    workspace = pageFailure(error, returnPath);
   }
   return <PageFrame>{workspace}</PageFrame>;
 }

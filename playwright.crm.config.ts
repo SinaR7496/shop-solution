@@ -36,7 +36,6 @@ export default defineConfig({
       DATABASE_URL: database,
       BETTER_AUTH_URL: baseURL,
       BETTER_AUTH_SECRET: randomBytes(32).toString("base64url"),
-      CRM_STOREFRONT_API_URL: "http://127.0.0.1:3111",
     },
   },
 });

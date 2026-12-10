@@ -25,6 +25,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
+import { isUnoptimizedImage } from "@/features/storefront/utils/image-src";
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 5;
@@ -477,6 +478,7 @@ export default function ProductImageViewer({
             <Image
               key={images[index]}
               src={images[index]}
+              unoptimized={isUnoptimizedImage(images[index])}
               alt={
                 hasMany
                   ? `${productName} — image ${index + 1} of ${total}`
@@ -540,6 +542,7 @@ export default function ProductImageViewer({
         >
           <Image
             src={images[index]}
+            unoptimized={isUnoptimizedImage(images[index])}
             alt=""
             fill
             sizes="160px"
@@ -613,6 +616,7 @@ export default function ProductImageViewer({
               >
                 <Image
                   src={src}
+                  unoptimized={isUnoptimizedImage(src)}
                   alt=""
                   fill
                   sizes="64px"

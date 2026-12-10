@@ -25,7 +25,10 @@ export type ProductCardData = Pick<
   Product,
   "productId" | "name" | "category" | "price" | "images" | "inStock"
 > &
-  Partial<Pick<Product, "sellerName" | "summary" | "originalPrice">>;
+  Partial<Pick<Product, "sellerName" | "summary" | "originalPrice">> & {
+    /** Variants cost different amounts; `price` is the cheapest. */
+    priceVaries?: boolean;
+  };
 
 const isRemote = (src: string) => /^https?:\/\//i.test(src);
 
@@ -147,6 +150,9 @@ export default function ProductCard({
             className="text-lg font-bold"
             style={{ color: "var(--color-primary)" }}
           >
+            {product.priceVaries && (
+              <span className="text-sm font-normal">From </span>
+            )}
             {formatCurrency(product.price)}
           </span>
           {product.originalPrice !== undefined && (

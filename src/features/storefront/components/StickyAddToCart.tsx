@@ -17,6 +17,7 @@
 
 import { useEffect } from "react";
 import Image from "next/image";
+import { isUnoptimizedImage } from "@/features/storefront/utils/image-src";
 import { formatCurrency } from "@/features/storefront/utils/pricing";
 import { Product } from "@/features/storefront/types/product";
 
@@ -63,6 +64,7 @@ export default function StickyAddToCart({
           <div className="pdp-sticky__thumb">
             <Image
               src={product.images[0]}
+              unoptimized={isUnoptimizedImage(product.images[0])}
               alt=""
               fill
               sizes="48px"

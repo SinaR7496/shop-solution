@@ -15,6 +15,7 @@
  */
 
 import Image from "next/image";
+import { isUnoptimizedImage } from "@/features/storefront/utils/image-src";
 import Link from "next/link";
 import { formatCurrency } from "@/features/storefront/utils/pricing";
 import { ROUTES } from "@/features/storefront/utils/routes";
@@ -84,6 +85,7 @@ export default function PurchaseToast({
               <div className="pdp-toast__thumb">
                 <Image
                   src={toast.product.images[0]}
+                  unoptimized={isUnoptimizedImage(toast.product.images[0])}
                   alt=""
                   fill
                   sizes="56px"

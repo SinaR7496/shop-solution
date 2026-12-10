@@ -65,6 +65,12 @@ export interface CheckoutCartItem {
   unitPrice: number;
   quantity: number;
   lineTotal: number;
+  /** Marketplace items only: units customers can still buy */
+  available?: number;
+  /** Marketplace items only: false when no shop offers the item any more */
+  offered?: boolean;
+  /** A built-in demo product: shown, but no order can be saved for it */
+  sample?: boolean;
 }
 
 export type LogisticsShippingMethodCode = "STANDARD" | "EXPRESS";

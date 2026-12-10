@@ -10,6 +10,7 @@ import {
 import { actionFailure, type SupportActionState } from "./action-state";
 
 function refreshSupport() {
+  revalidatePath("/crm");
   revalidatePath("/crm/customers/[customerId]", "page");
   revalidatePath("/account/support");
 }

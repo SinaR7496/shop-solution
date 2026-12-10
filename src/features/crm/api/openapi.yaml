@@ -4,12 +4,12 @@ info:
   license:
     name: ISC
     identifier: ISC
-  version: 0.5.0
+  version: 0.6.0
   description:
     "Integration review candidate: native Better Auth, canonical customers and own-customer
-    support. Custom writes require an exact same-origin Origin. Storefront order lookup remains a
-    proposal; failed-purchase writes return 503 until a real attempt-owner operation is agreed. This
-    is not a full ERP story result."
+    support. Custom writes require an exact same-origin Origin. CRM reads customer orders through
+    Storefront's server interface. Failed-purchase reports temporarily accept customer-supplied
+    references without Storefront verification."
 servers:
   - url: /
 paths:
@@ -23,9 +23,9 @@ paths:
         expired or revoked session: 401; denied permission or another customer’s scope: 403; missing
         customer, ticket or owner record: 404; authority unavailable: 503. Identity is never
         accepted from body fields. Customers may access only their own bound customer; staff require
-        tickets:write. Order references must belong to that customer according to the explicitly
-        configured proposed Storefront API. No agreed purchase-attempt operation exists:
-        failed_purchase currently returns 503 without creating a record."
+        tickets:write. Order references must belong to that customer according to Storefront's
+        server interface. For failed_purchase, CRM checks the reference format and saves the supplied
+        attemptId. Storefront verification of that reference is temporarily disabled."
       security:
         - nativeSession: []
       parameters:
@@ -368,8 +368,10 @@ paths:
         customers:read. Lists are oldest first by createdAt (occurredAt for history), then by stable
         ID in ascending bytewise lexical order. Apply offset and limit after sorting. A short page
         ends the current traversal; offset pages are not a snapshot during concurrent writes.
-        Sale/shipment entries retain source references and must link to orders belonging to the
-        customer. Internal notes are excluded. A required owner lookup failure returns an error
+        Each order returned by Storefront contributes one sale at its placement time. Sales retain
+        received event references when available; otherwise source is /storefront/orders and
+        eventId is the order ID. Shipment entries retain their event references and must link to
+        the customer's returned orders. Internal notes are excluded. A required owner lookup failure returns an error
         instead of a partial-success timeline."
       security:
         - nativeSession: []
@@ -415,8 +417,8 @@ paths:
                     type: order.placed
                     occurredAt: 2026-11-30T09:00:00Z
                     orderId: o-123
-                    source: /storefront
-                    eventId: sale-demo-1
+                    source: /storefront/orders
+                    eventId: o-123
                   - id: shipment-demo-1
                     customerId: c-42
                     type: shipment.dispatched
@@ -1234,7 +1236,7 @@ components:
     SupportError503:
       description:
         "DEPENDENCY_UNAVAILABLE: Authentication or an owner API is unavailable, not configured
-        or timed out; purchase-attempt verification has no agreed operation."
+        or timed out."
       content:
         application/json:
           schema:

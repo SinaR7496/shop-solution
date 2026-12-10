@@ -233,7 +233,7 @@ export async function listCustomerHistory(
   const { limit, offset } = paginationSchema.parse(input);
   await confirmSupportCustomer(customerId);
   const orders = await listSupportOrders(customerId);
-  const orderIds = new Set(orders.map((order) => order.orderId));
+  const ordersById = new Map(orders.map((order) => [order.orderId, order]));
   // A repeatable snapshot prevents a reply appearing without its question.
   const [tickets, events] = await db.$transaction(
     [
@@ -242,6 +242,7 @@ export async function listCustomerHistory(
         include: { replies: true },
       }),
       db.crmReceivedEvent.findMany({
+        orderBy: [{ receivedAt: "asc" }, { source: "asc" }, { eventId: "asc" }],
         where: {
           AND: [
             {
@@ -262,12 +263,20 @@ export async function listCustomerHistory(
     { isolationLevel: "RepeatableRead" },
   );
   const entries: CustomerHistoryEntry[] = [];
+  const salesWithEvents = new Set<string>();
   for (const row of events) {
     const event = cloudEventSchema.parse(row.event);
-    if (event.type === "campaign.sent" || !orderIds.has(event.data.orderId))
-      continue;
-    if (event.type === "order.placed" && event.data.customerId !== customerId)
-      continue;
+    if (event.type === "campaign.sent") continue;
+    const order = ordersById.get(event.data.orderId);
+    if (!order) continue;
+    if (event.type === "order.placed") {
+      if (
+        event.data.customerId !== customerId ||
+        salesWithEvents.has(event.data.orderId)
+      )
+        continue;
+      salesWithEvents.add(event.data.orderId);
+    }
     const common = {
       id: JSON.stringify([
         event.type === "order.placed" ? "0-sale" : "1-shipment",
@@ -275,7 +284,11 @@ export async function listCustomerHistory(
         event.id,
       ]),
       customerId,
-      occurredAt: new Date(event.time ?? row.receivedAt).toISOString(),
+      occurredAt: new Date(
+        event.type === "order.placed"
+          ? order.placedAt
+          : (event.time ?? row.receivedAt),
+      ).toISOString(),
       source: event.source,
       eventId: event.id,
       orderId: event.data.orderId,
@@ -287,6 +300,19 @@ export async function listCustomerHistory(
           : { ...common, type: event.type, shipmentId: event.data.shipmentId },
       ),
     );
+  }
+  for (const order of orders) {
+    if (salesWithEvents.has(order.orderId)) continue;
+    const source = "/storefront/orders";
+    entries.push({
+      id: JSON.stringify(["0-sale", source, order.orderId]),
+      customerId,
+      type: "order.placed",
+      occurredAt: new Date(order.placedAt).toISOString(),
+      source,
+      eventId: order.orderId,
+      orderId: order.orderId,
+    });
   }
   for (const ticket of tickets) {
     entries.push({

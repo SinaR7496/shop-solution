@@ -1,6 +1,8 @@
 import "server-only";
 import { z } from "zod";
 import { db } from "@/server/db";
+import { listCustomerOrderSummaries } from "@/features/storefront/server";
+// import { verifyFailedPurchaseAttempt } from "./actions/verify-failed-purchase-attempt";
 import { SupportError, supportNotFound } from "./support.error";
 import {
   supportExternalIdSchema,
@@ -11,7 +13,12 @@ const orderSchema = z.object({
   orderId: supportExternalIdSchema,
   customerId: supportExternalIdSchema,
   placedAt: z.iso.datetime({ offset: true }),
-  items: z.array(z.record(z.string(), z.unknown())),
+  items: z.array(
+    z.object({
+      productName: z.string(),
+      offerItemId: z.string(),
+    }),
+  ),
   total: z.number(),
 });
 
@@ -25,29 +32,11 @@ export async function confirmSupportCustomer(customerId: string) {
   );
 }
 
-// The existing CRM proposal remains explicit configuration until Storefront
-// supplies its public shared-server implementation. No direct Order table read.
+// Callers authorize access to the customer before requesting their orders.
 export async function listSupportOrders(customerId: string) {
-  let response: Response;
+  let orders: Awaited<ReturnType<typeof listCustomerOrderSummaries>>;
   try {
-    const origin = new URL(process.env.CRM_STOREFRONT_API_URL ?? "");
-    if (
-      !["http:", "https:"].includes(origin.protocol) ||
-      origin.username ||
-      origin.password ||
-      origin.search ||
-      origin.hash ||
-      origin.pathname !== "/"
-    )
-      throw new Error("Invalid owner origin");
-    response = await fetch(
-      `${origin.origin}/api/v1/customers/${encodeURIComponent(customerId)}/orders`,
-      {
-        cache: "no-store",
-        redirect: "error",
-        signal: AbortSignal.timeout(3000),
-      },
-    );
+    orders = await listCustomerOrderSummaries(customerId);
   } catch {
     throw new SupportError(
       503,
@@ -55,22 +44,10 @@ export async function listSupportOrders(customerId: string) {
       "Storefront is unavailable. Please try again later.",
     );
   }
-  if (response.status === 404) supportNotFound();
-  if (response.status >= 500)
-    throw new SupportError(
-      503,
-      "DEPENDENCY_UNAVAILABLE",
-      "Storefront is unavailable. Please try again later.",
-    );
   try {
-    if (response.status !== 200) throw new Error("Unexpected status");
-    const { data } = z
-      .object({
-        data: z.array(
-          orderSchema.extend({ customerId: z.literal(customerId) }),
-        ),
-      })
-      .parse(await response.json());
+    const data = z
+      .array(orderSchema.extend({ customerId: z.literal(customerId) }))
+      .parse(orders);
     if (new Set(data.map((order) => order.orderId)).size !== data.length)
       throw new Error("Duplicate order IDs");
     return data;
@@ -88,12 +65,11 @@ export async function validateSupportContext(
   input: CreateSupportTicket,
 ) {
   await confirmSupportCustomer(customerId);
-  if (input.kind === "failed_purchase")
-    throw new SupportError(
-      503,
-      "DEPENDENCY_UNAVAILABLE",
-      "Failed-purchase verification is not available yet. Please contact support with the attempt reference.",
-    );
+  if (input.kind === "failed_purchase") {
+    // Restore the lookup when Storefront can verify failed attempts.
+    // await verifyFailedPurchaseAttempt(customerId, input.attemptId);
+    return;
+  }
   const orders = await listSupportOrders(customerId);
   if (!orders.some((order) => order.orderId === input.orderId))
     supportNotFound();

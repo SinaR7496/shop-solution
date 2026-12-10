@@ -16,12 +16,15 @@
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { isUnoptimizedImage } from "@/features/storefront/utils/image-src";
 import DiscountCodeBox from "@/features/storefront/components/DiscountCodeBox";
 import QuantityControl from "@/features/storefront/components/QuantityControl";
 import CreditCardIcons from "@/features/storefront/components/CreditCardIcons";
 import {
+  cartItemProblem,
   removeLine,
   setLineQuantity,
+  useCartCatalogRefresh,
   useCartSummary,
 } from "@/features/storefront/utils/cart-store";
 import { useMockSession } from "@/features/storefront/utils/mock-session";
@@ -59,6 +62,8 @@ function CartSkeleton() {
 // ---------------------------------------------------------------------------
 export default function CartPage() {
   const summary = useCartSummary();
+  // Marketplace items: current name, price and stock before showing totals
+  const catalogStatus = useCartCatalogRefresh();
   const isLoggedIn = useMockSession(); // TODO: replace with Admin & Identity `isAuthenticated`
   const [removedMessage, setRemovedMessage] = useState("");
 
@@ -165,7 +170,7 @@ export default function CartPage() {
         {removedMessage}
       </p>
 
-      {summary === null ? (
+      {summary === null || catalogStatus === "checking" ? (
         <CartSkeleton />
       ) : summary.items.length === 0 ? (
         /* ── Empty cart state ── */
@@ -300,13 +305,18 @@ export default function CartPage() {
                               border: "1px solid var(--color-frame)",
                             }}
                           >
-                            <Image
-                              src={item.thumbnailUrl}
-                              alt=""
-                              fill
-                              sizes="56px"
-                              className="object-cover"
-                            />
+                            {item.thumbnailUrl && (
+                              <Image
+                                src={item.thumbnailUrl}
+                                alt=""
+                                fill
+                                sizes="56px"
+                                className="object-cover"
+                                unoptimized={isUnoptimizedImage(
+                                  item.thumbnailUrl,
+                                )}
+                              />
+                            )}
                           </div>
                           <div>
                             <Link
@@ -352,6 +362,14 @@ export default function CartPage() {
                             >
                               {formatCurrency(item.unitPrice)} each
                             </p>
+                            {cartItemProblem(item) && (
+                              <p
+                                className="text-xs mt-1 font-medium"
+                                style={{ color: "var(--color-error)" }}
+                              >
+                                {cartItemProblem(item)}
+                              </p>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -381,6 +399,9 @@ export default function CartPage() {
                             setLineQuantity(item.itemId, quantity)
                           }
                           label={`Quantity for ${item.productName}`}
+                          {...(item.available
+                            ? { max: Math.max(item.available, item.quantity) }
+                            : {})}
                           decreaseTabIndex={getTabIndex(index, 1)}
                           increaseTabIndex={getTabIndex(index, 2)}
                           inputTabIndex={-1}
@@ -500,12 +521,31 @@ export default function CartPage() {
               VAT. Shipping is calculated at checkout.
             </p>
 
-            <Link
-              href={ROUTES.checkout}
-              className="btn btn-primary w-full mt-4"
-            >
-              Proceed to checkout
-            </Link>
+            {summary.items.some((item) => cartItemProblem(item)) ? (
+              <>
+                <p
+                  className="text-xs mt-4 font-medium"
+                  role="status"
+                  style={{ color: "var(--color-error)" }}
+                >
+                  Remove or update the marked items to check out.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary w-full mt-2"
+                  disabled
+                >
+                  Proceed to checkout
+                </button>
+              </>
+            ) : (
+              <Link
+                href={ROUTES.checkout}
+                className="btn btn-primary w-full mt-4"
+              >
+                Proceed to checkout
+              </Link>
+            )}
             <Link
               href={ROUTES.catalogue}
               className="btn btn-secondary w-full mt-2"
